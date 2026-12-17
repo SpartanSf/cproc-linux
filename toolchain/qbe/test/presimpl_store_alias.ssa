@@ -1,0 +1,24 @@
+# Regression test for presimpl constant-slot forwarding across an aliasing
+# store: the value stored through the pointer loaded from %p overwrites %x,
+# so the later load of %x must not be folded to the original 0.
+
+export function w $f() {
+@start
+	%x =l alloc4 4
+	%p =l alloc4 8
+	storew 0, %x
+	storel %x, %p
+	%q =l loadl %p
+	storew 1, %q
+	%v =w loadw %x
+	jnz %v, @T, @F
+@T
+	ret 1
+@F
+	ret 0
+}
+
+# >>> driver
+# extern int f(void);
+# int main(void) { return f() == 1 ? 0 : 1; }
+# <<<

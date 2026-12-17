@@ -1,0 +1,73 @@
+# Regression test for GVN folding a jnz on a full 64-bit constant.  jnz
+# tests the low 32 bits only, so 0x100000000 is false and 0x100000001 is
+# true.  The constant must reach GVN through a load and a phi (presimpl
+# folds a direct copy first).
+
+# constant propagated through a store/load pair in another block
+export function w $storeload() {
+@start
+	%a =l alloc8 8
+	storel 4294967296, %a
+	jmp @use
+@use
+	%x =l loadl %a
+	jnz %x, @T, @F
+@T
+	ret 1
+@F
+	ret 0
+}
+
+# constant propagated through a phi whose incoming values are equal
+export function w $wphi(w %c) {
+@start
+	jnz %c, @a, @b
+@a
+	%x =l copy 4294967296
+	jmp @join
+@b
+	%y =l copy 4294967296
+	jmp @join
+@join
+	%p =l phi @a %x, @b %y
+	jnz %p, @T, @F
+@T
+	ret 1
+@F
+	ret 0
+}
+
+# a value that is genuinely nonzero in its low word is still taken
+export function w $lowword() {
+@start
+	%x =l copy 4294967297
+	jnz %x, @T, @F
+@T
+	ret 1
+@F
+	ret 0
+}
+
+# a long variable branch keeps testing the low word
+export function w $longvar(l %x) {
+@start
+	jnz %x, @T, @F
+@T
+	ret 1
+@F
+	ret 0
+}
+
+# >>> driver
+# extern int storeload(void), wphi(unsigned), lowword(void);
+# extern int longvar(unsigned long);
+# int main(void) {
+# 	if (storeload() != 0) return 1;
+# 	if (wphi(0) != 0) return 2;
+# 	if (wphi(1) != 0) return 3;
+# 	if (lowword() != 1) return 4;
+# 	if (longvar(0x100000000UL) != 0) return 5;
+# 	if (longvar(0x100000001UL) != 1) return 6;
+# 	return 0;
+# }
+# <<<

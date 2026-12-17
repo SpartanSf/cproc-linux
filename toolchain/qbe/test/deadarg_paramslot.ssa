@@ -1,0 +1,23 @@
+# Regression test for dead-argument elision: a parameter stored through a
+# pointer parameter is not a spill into a dead local slot.  %q is used once
+# (the store that makes it observable), so %v must still be passed.
+
+function $store(w %v, l %q) {
+@start
+	storew %v, %q
+	ret
+}
+
+export function w $g() {
+@start
+	%s =l alloc4 4
+	storew 0, %s
+	call $store(w 42, l %s)
+	%x =w loadw %s
+	ret %x
+}
+
+# >>> driver
+# extern int g(void);
+# int main(void) { return g() == 42 ? 0 : 1; }
+# <<<

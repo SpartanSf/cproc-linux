@@ -1,0 +1,23 @@
+# Regression test for presimpl: a blit writes memory like any store.  The
+# blit copies 5 into %d after 0 was stored there, so the load of %d must
+# not be folded to 0.
+
+export function w $f() {
+@start
+	%d =l alloc4 4
+	%s =l alloc4 4
+	storew 5, %s
+	storew 0, %d
+	blit %s, %d, 4
+	%v =w loadw %d
+	jnz %v, @T, @F
+@T
+	ret 1
+@F
+	ret 0
+}
+
+# >>> driver
+# extern int f(void);
+# int main(void) { return f() == 1 ? 0 : 1; }
+# <<<
