@@ -3377,6 +3377,18 @@ classify_inline_body(struct func *f, const char *buf, size_t len)
 
 	if (f->hasvolatileasm)
 		return;
+	/*
+	 * A function that needs a constant argument has no usable out-of-line
+	 * body: its asm statement was skipped while the body was captured,
+	 * because the parameter-dependent immediate operands could not be
+	 * resolved there.  The captured text is therefore not a faithful
+	 * summary of the function -- most importantly, a skipped asm goto
+	 * leaves its target labels reachable by fallthrough, which would make
+	 * an "always returns 1" body look like a pure constant return and let
+	 * call sites be folded to that constant, dropping the asm entirely.
+	 */
+	if (f->decl->u.func.needsinline)
+		return;
 	if (!retvoid && !(rt->prop & PROPINT) && rt->kind != TYPEPOINTER)
 		return;
 	qbe_reachable(buf, len, &blks, &nblks);

@@ -180,7 +180,7 @@ if [ "$has_group" = 1 ]; then
         "$@" -lc "$PREFIX/lib/crtn.o"
 fi
 
-exec "$CPROC" -I"$PREFIX/include" "$@"
+exec "$CPROC" -I"$PREFIX/include" -idirafter /usr/include -idirafter /usr/include/x86_64-linux-gnu "$@"
 EOF
 chmod +x "$WORK/musl-cc"
 rm -f "$WORK/cc.log"

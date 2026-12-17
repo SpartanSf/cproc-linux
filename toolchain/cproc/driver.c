@@ -463,6 +463,18 @@ nextarg(char ***argv)
 	return **argv;
 }
 
+/* Consume the following argument.  Used by two-letter options such as
+ * -MF/-MT/-MQ, for which nextarg() would mistake the option letter at
+ * index 2 for an attached value. */
+static char *
+nextargfull(char ***argv)
+{
+	++*argv;
+	if (!**argv)
+		usage(NULL);
+	return **argv;
+}
+
 static char *
 compilecommand(char *arg)
 {
@@ -810,13 +822,13 @@ ignore:
 					arrayaddptr(&stages[PREPROCESS].cmd, arg);
 					dep_md = 1;
 				} else if (strncmp(arg, "-MT", 3) == 0 || strncmp(arg, "-MQ", 3) == 0) {
-					const char *v = arg[3] ? arg + 3 : nextarg(&argv);
+					const char *v = arg[3] ? arg + 3 : nextargfull(&argv);
 					arrayaddptr(&stages[PREPROCESS].cmd,
 					            arg[3] ? (arg[2] == 'Q' ? "-MQ" : "-MT") : arg);
 					arrayaddptr(&stages[PREPROCESS].cmd, v);
 					dep_has_mt = 1;
 				} else if (strncmp(arg, "-MF", 3) == 0) {
-					const char *v = arg[3] ? arg + 3 : nextarg(&argv);
+					const char *v = arg[3] ? arg + 3 : nextargfull(&argv);
 					arrayaddptr(&stages[PREPROCESS].cmd, "-MF");
 					arrayaddptr(&stages[PREPROCESS].cmd, v);
 					dep_has_mf = 1;

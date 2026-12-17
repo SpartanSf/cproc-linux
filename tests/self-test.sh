@@ -65,7 +65,8 @@ for name in driver_config driver_basic attr_align asm_thunk attr_parse \
          pragma_operator builtin_strlen asm_imm_const empty_inner_init \
          local_align64 dead_argument dead_branch_fold inline_once int128 \
          inline_asm_const int128_arith asm_imm_addr asm_imm_inline \
-         asm_imm_cast inline_parc_value long_to_int_cond; do
+         asm_imm_cast inline_parc_value long_to_int_cond \
+         asm_goto_inline_const; do
 	if compile_with "$CPROC" "$name"; then
 		linkrun "$name" "$TMP/$name.o" || true
 	else
