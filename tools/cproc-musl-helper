@@ -1,0 +1,65 @@
+#!/bin/sh
+# Compiler wrapper used while building musl 1.2.5 with the shared
+# Cproc-Linux toolchain (build/bin/cpp, build/bin/cproc driver + sibling
+# cproc-qbe, build/bin/qbe and build/binutils/bin/as).  musl's Makefile
+# invokes $(CC) for both C sources and .s/.S assembly sources.  It never
+# falls back to gcc/clang.
+#
+# CPROC_MUSL_PREFIX selects the shared driver's static musl mode (musl
+# crt/libc link line, -nostdinc/__cproc__ preprocessing, long double as
+# double); the assembled code still uses the shared replacement as via
+# build/binutils/path.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+PREFIX=${CPROC_MUSL_PREFIX:-$ROOT/build/musl}
+AS=${CPROC_MUSL_AS:-$ROOT/build/binutils/bin/as}
+CPROC=$ROOT/build/bin/cproc
+CPP=$ROOT/build/bin/cpp
+export CPROC_MUSL_PREFIX="$PREFIX"
+export PATH="$ROOT/build/binutils/path:$PATH"
+
+out=
+src=
+prev=
+for a in "$@"; do
+    if [ "$prev" = "-o" ]; then
+        out=$a
+        prev=
+        continue
+    fi
+    case "$a" in
+        -o) prev=-o ;;
+        *.c|*.i|*.s|*.S) src=$a ;;
+    esac
+done
+[ -n "$out" ] && [ -n "$src" ] || {
+    echo "cproc-musl-helper: missing -o or source file" >&2
+    exit 2
+}
+case "$src" in
+    *.s)
+        exec "$AS" --64 -o "$out" "$src"
+        ;;
+    *.S)
+        tmp=$(mktemp "${TMPDIR:-/tmp}/cproc-musl-XXXXXX.s")
+        trap 'rm -f "$tmp"' EXIT INT TERM
+        # Preprocess assembly with the shared cpp, keeping include/define flags.
+        cppflags=
+        prev=
+        for a in "$@"; do
+            if [ "$prev" = "-o" ]; then prev=; continue; fi
+            case "$a" in
+                -o) prev=-o ;;
+                -c) ;;
+                *.S) ;;
+                -I*|-D*|-U*|-nostdinc|-include) cppflags="$cppflags $a" ;;
+            esac
+        done
+        # shellcheck disable=SC2086
+        "$CPP" -undef -nostdinc -D__ASSEMBLER__=1 -D__cproc__=1 $cppflags -o "$tmp" "$src"
+        "$AS" --64 -o "$out" "$tmp"
+        ;;
+    *)
+        exec "$CPROC" "$@"
+        ;;
+esac

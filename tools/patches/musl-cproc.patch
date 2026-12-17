@@ -1,0 +1,183 @@
+--- a/arch/x86_64/bits/float.h
++++ b/arch/x86_64/bits/float.h
+@@ -4,17 +4,17 @@
+ #define FLT_EVAL_METHOD 0
+ #endif
+ 
+-#define LDBL_TRUE_MIN 3.6451995318824746025e-4951L
+-#define LDBL_MIN     3.3621031431120935063e-4932L
+-#define LDBL_MAX     1.1897314953572317650e+4932L
+-#define LDBL_EPSILON 1.0842021724855044340e-19L
++#define LDBL_TRUE_MIN 4.94065645841246544177e-324
++#define LDBL_MIN     2.22507385850720138309e-308
++#define LDBL_MAX     1.79769313486231570815e+308
++#define LDBL_EPSILON 2.22044604925031308085e-16
+ 
+-#define LDBL_MANT_DIG 64
+-#define LDBL_MIN_EXP (-16381)
+-#define LDBL_MAX_EXP 16384
++#define LDBL_MANT_DIG 53
++#define LDBL_MIN_EXP (-1021)
++#define LDBL_MAX_EXP 1024
+ 
+-#define LDBL_DIG 18
+-#define LDBL_MIN_10_EXP (-4931)
+-#define LDBL_MAX_10_EXP 4932
++#define LDBL_DIG 15
++#define LDBL_MIN_10_EXP (-307)
++#define LDBL_MAX_10_EXP 308
+ 
+-#define DECIMAL_DIG 21
++#define DECIMAL_DIG 17
+--- a/crt/x86_64/crti.s
++++ b/crt/x86_64/crti.s
+@@ -1,9 +1,9 @@
+-.section .init
++.section .init,"ax"
+ .global _init
+ _init:
+ 	push %rax
+ 
+-.section .fini
++.section .fini,"ax"
+ .global _fini
+ _fini:
+ 	push %rax
+--- a/crt/x86_64/crtn.s
++++ b/crt/x86_64/crtn.s
+@@ -1,7 +1,7 @@
+-.section .init
++.section .init,"ax"
+ 	pop %rax
+ 	ret
+ 
+-.section .fini
++.section .fini,"ax"
+ 	pop %rax
+ 	ret
+--- a/include/signal.h
++++ b/include/signal.h
+@@ -107,64 +107,64 @@
+ 		struct {
+ 			union {
+ 				struct {
+-					pid_t si_pid;
+-					uid_t si_uid;
++					pid_t __si_pid;
++					uid_t __si_uid;
+ 				} __piduid;
+ 				struct {
+-					int si_timerid;
+-					int si_overrun;
++					int __si_timerid;
++					int __si_overrun;
+ 				} __timer;
+ 			} __first;
+ 			union {
+-				union sigval si_value;
++				union sigval __si_value;
+ 				struct {
+-					int si_status;
+-					clock_t si_utime, si_stime;
++					int __si_status;
++					clock_t __si_utime, __si_stime;
+ 				} __sigchld;
+ 			} __second;
+ 		} __si_common;
+ 		struct {
+-			void *si_addr;
+-			short si_addr_lsb;
++			void *__si_addr;
++			short __si_addr_lsb;
+ 			union {
+ 				struct {
+-					void *si_lower;
+-					void *si_upper;
++					void *__si_lower;
++					void *__si_upper;
+ 				} __addr_bnd;
+-				unsigned si_pkey;
++				unsigned __si_pkey;
+ 			} __first;
+ 		} __sigfault;
+ 		struct {
+-			long si_band;
+-			int si_fd;
++			long __si_band;
++			int __si_fd;
+ 		} __sigpoll;
+ 		struct {
+-			void *si_call_addr;
+-			int si_syscall;
+-			unsigned si_arch;
++			void *__si_call_addr;
++			int __si_syscall;
++			unsigned __si_arch;
+ 		} __sigsys;
+ 	} __si_fields;
+ } siginfo_t;
+-#define si_pid     __si_fields.__si_common.__first.__piduid.si_pid
+-#define si_uid     __si_fields.__si_common.__first.__piduid.si_uid
+-#define si_status  __si_fields.__si_common.__second.__sigchld.si_status
+-#define si_utime   __si_fields.__si_common.__second.__sigchld.si_utime
+-#define si_stime   __si_fields.__si_common.__second.__sigchld.si_stime
+-#define si_value   __si_fields.__si_common.__second.si_value
+-#define si_addr    __si_fields.__sigfault.si_addr
+-#define si_addr_lsb __si_fields.__sigfault.si_addr_lsb
+-#define si_lower   __si_fields.__sigfault.__first.__addr_bnd.si_lower
+-#define si_upper   __si_fields.__sigfault.__first.__addr_bnd.si_upper
+-#define si_pkey    __si_fields.__sigfault.__first.si_pkey
+-#define si_band    __si_fields.__sigpoll.si_band
+-#define si_fd      __si_fields.__sigpoll.si_fd
+-#define si_timerid __si_fields.__si_common.__first.__timer.si_timerid
+-#define si_overrun __si_fields.__si_common.__first.__timer.si_overrun
++#define si_pid     __si_fields.__si_common.__first.__piduid.__si_pid
++#define si_uid     __si_fields.__si_common.__first.__piduid.__si_uid
++#define si_status  __si_fields.__si_common.__second.__sigchld.__si_status
++#define si_utime   __si_fields.__si_common.__second.__sigchld.__si_utime
++#define si_stime   __si_fields.__si_common.__second.__sigchld.__si_stime
++#define si_value   __si_fields.__si_common.__second.__si_value
++#define si_addr    __si_fields.__sigfault.__si_addr
++#define si_addr_lsb __si_fields.__sigfault.__si_addr_lsb
++#define si_lower   __si_fields.__sigfault.__first.__addr_bnd.__si_lower
++#define si_upper   __si_fields.__sigfault.__first.__addr_bnd.__si_upper
++#define si_pkey    __si_fields.__sigfault.__first.__si_pkey
++#define si_band    __si_fields.__sigpoll.__si_band
++#define si_fd      __si_fields.__sigpoll.__si_fd
++#define si_timerid __si_fields.__si_common.__first.__timer.__si_timerid
++#define si_overrun __si_fields.__si_common.__first.__timer.__si_overrun
+ #define si_ptr     si_value.sival_ptr
+ #define si_int     si_value.sival_int
+-#define si_call_addr __si_fields.__sigsys.si_call_addr
+-#define si_syscall __si_fields.__sigsys.si_syscall
+-#define si_arch    __si_fields.__sigsys.si_arch
++#define si_call_addr __si_fields.__sigsys.__si_call_addr
++#define si_syscall __si_fields.__sigsys.__si_syscall
++#define si_arch    __si_fields.__sigsys.__si_arch
+ 
+ struct sigaction {
+ 	union {
+--- a/src/ipc/semctl.c
++++ b/src/ipc/semctl.c
+@@ -1,5 +1,6 @@
+ #include <sys/sem.h>
+ #include <stdarg.h>
++#include <string.h>
+ #include <endian.h>
+ #include "syscall.h"
+ #include "ipc.h"
+@@ -25,7 +26,13 @@
+ 	case SEM_STAT & ~IPC_TIME64:
+ 	case SEM_STAT_ANY & ~IPC_TIME64:
+ 		va_start(ap, cmd);
+-		arg = va_arg(ap, union semun);
++		/* cproc has no aggregate va_arg; on x86_64 this union of
++		 * int/pointers (size 8, INTEGER class) passes in one GP
++		 * variadic slot, identical to unsigned long. */
++		{
++			unsigned long raw = va_arg(ap, unsigned long);
++			memcpy(&arg, &raw, sizeof arg);
++		}
+ 		va_end(ap);
+ 	}
+ #if IPC_TIME64

@@ -1,0 +1,48 @@
+--- a/cpp.c
++++ b/cpp.c
+@@ -1011,8 +1011,14 @@
+                     /* Expand each macro argument once and reuse the
+                      * result for every occurrence (so __COUNTER__ inside
+                      * an argument yields one consistent token). */
++                    /* cproc-linux busybox fix: do not macro-expand the
++                     * argument here; substitution into the body is followed
++                     * by a full rescan of the replacement, so expanding now
++                     * let tokens produced by the argument be expanded a
++                     * second time (breaks BusyBox struct-via-macro idioms
++                     * like #define cur_file (G.cur_file)). */
+                     if (cache[matched] == NULL)
+-                        cache[matched] = expand_text(args[matched]);
++                        cache[matched] = xstrdup_cpp(args[matched]);
+                     sub = cache[matched];
+                 }
+                 if (paste_next) {
+@@ -1133,9 +1139,11 @@
+             if (!m->is_func) {
+                 m->expanding = 1;
+                 char *ex = expand_text(m->body);
+-                m->expanding = 0;
+-                if (append_expansion(&sb, ex, p))
++                if (append_expansion(&sb, ex, p)) {
++                    m->expanding = 0;
+                     return sb.data;
++                }
++                m->expanding = 0;
+                 free(ex);
+                 continue;
+             }
+@@ -1222,11 +1230,13 @@
+             char *rep = expand_macro_body(m, args, nargs);
+             m->expanding = 1;
+             char *ex  = expand_text(rep);
+-            m->expanding = 0;
+             free(rep);
+             for (int k = 0; k < nargs; k++) free(args[k]);
+-            if (append_expansion(&sb, ex, p))
++            if (append_expansion(&sb, ex, p)) {
++                m->expanding = 0;
+                 return sb.data;
++            }
++            m->expanding = 0;
+             free(ex);
+             continue;
+         }

@@ -7,5 +7,5 @@ function w $main() {
 	%.3 =w cnew %.2, 97
 	ret %.3
 }
-section ".rodata.str1.1" "aMS"
+section ".rodata" "a"
 data $.Lstring.2 = align 1 { b "a\000", }

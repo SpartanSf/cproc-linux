@@ -80,6 +80,35 @@ enum stage {
 
 #include "config.h"
 
+/* cproc-linux: the shared build/bin/cproc driver also serves static musl
+ * builds when CPROC_MUSL_PREFIX points at the musl install prefix
+ * (build/musl).  It then preprocesses with the sibling cpp using
+ * -nostdinc/__cproc__, enables long double as double for cproc-qbe, and
+ * links with the musl crt/libc via host GNU ld.  No private driver copy
+ * is built. */
+static const char *const *active_startfiles = startfiles;
+static size_t active_nstartfiles = countof(startfiles);
+static const char *const *active_endfiles = endfiles;
+static size_t active_nendfiles = countof(endfiles);
+static const char *const *active_linkcmd = linkcmd;
+static size_t active_nlinkcmd = countof(linkcmd);
+static const char *active_target = target;
+static const char *musl_startfiles[2];
+static const char *musl_endfiles[2] = {"-lc", NULL};
+static const char *musl_linkcmd[6] = {
+	"ld", "-static", "-z", "noexecstack", "-L", NULL,
+};
+
+static char *
+pathjoin(const char *dir, const char *tail)
+{
+	size_t dl = strlen(dir), tl = strlen(tail);
+	char *p = xmalloc(dl + tl + 1);
+	memcpy(p, dir, dl);
+	memcpy(p + dl, tail, tl + 1);
+	return p;
+}
+
 struct stageinfo {
 	const char *name;
 	struct array cmd;
@@ -378,15 +407,17 @@ buildexe(struct input *inputs, size_t ninputs, char *output)
 
 	arrayaddptr(&s->cmd, "-o");
 	arrayaddptr(&s->cmd, output);
-	if (!flags.nostdlib && startfiles[0])
-		arrayaddbuf(&s->cmd, startfiles, sizeof(startfiles));
+	if (!flags.nostdlib && active_startfiles[0])
+		arrayaddbuf(&s->cmd, active_startfiles,
+		            active_nstartfiles * sizeof(*active_startfiles));
 	for (i = 0; i < ninputs; ++i) {
 		if (inputs[i].lib)
 			arrayaddptr(&s->cmd, "-l");
 		arrayaddptr(&s->cmd, inputs[i].name);
 	}
-	if (!flags.nostdlib && endfiles[0])
-		arrayaddbuf(&s->cmd, endfiles, sizeof(endfiles));
+	if (!flags.nostdlib && active_endfiles[0])
+		arrayaddbuf(&s->cmd, active_endfiles,
+		            active_nendfiles * sizeof(*active_endfiles));
 	arrayaddptr(&s->cmd, NULL);
 
 	ret = spawn(&pid, &s->cmd);
@@ -466,29 +497,82 @@ main(int argc, char *argv[])
 		}
 	}
 
-	arrayaddbuf(&stages[PREPROCESS].cmd, preprocesscmd, sizeof(preprocesscmd));
-	arrayaddptr(&stages[COMPILE].cmd, compilecommand(argv[0]));
+	char *compilecmd = compilecommand(argv[0]);
+	const char *musl_prefix = getenv("CPROC_MUSL_PREFIX");
+	if (musl_prefix && !*musl_prefix)
+		musl_prefix = NULL;
+	char *musl_lib = NULL;
+	if (musl_prefix) {
+		/* Static musl mode: sibling cpp, no host GCC include path,
+		 * musl --cproc__/long-double-64 defaults, musl crt/libc and
+		 * host GNU ld -static. */
+		char *sl = strrchr(compilecmd, '/');
+		size_t dl = sl ? (size_t)(sl - compilecmd + 1) : 0;
+		char *cpp = xmalloc(dl + 4);
+		memcpy(cpp, compilecmd, dl);
+		strcpy(cpp + dl, "cpp");
+		arrayaddptr(&stages[PREPROCESS].cmd, cpp);
+		arrayaddptr(&stages[PREPROCESS].cmd, "-undef");
+		arrayaddptr(&stages[PREPROCESS].cmd, "-nostdinc");
+		arrayaddptr(&stages[PREPROCESS].cmd, "-D");
+		arrayaddptr(&stages[PREPROCESS].cmd, "__cproc__=1");
+		for (i = 2; i < countof(preprocesscmd); i++) {
+			if (strcmp(preprocesscmd[i], "-I") == 0 &&
+			    i + 1 < countof(preprocesscmd)) {
+				i++; /* skip host GCC include directory */
+				continue;
+			}
+			if (strcmp(preprocesscmd[i], "-D") == 0 &&
+			    i + 1 < countof(preprocesscmd) &&
+			    strcmp(preprocesscmd[i + 1], "__SIZEOF_LONG_DOUBLE__=16") == 0) {
+				arrayaddptr(&stages[PREPROCESS].cmd, "-D");
+				arrayaddptr(&stages[PREPROCESS].cmd, "__SIZEOF_LONG_DOUBLE__=8");
+				i++;
+				continue;
+			}
+			arrayaddptr(&stages[PREPROCESS].cmd,
+			            (void *)preprocesscmd[i]);
+		}
+		setenv("CPROC_LONG_DOUBLE_64", "1", 1);
+		active_target = "x86_64-linux-musl";
+		musl_lib = pathjoin(musl_prefix, "/lib");
+		musl_startfiles[0] = pathjoin(musl_lib, "/crt1.o");
+		musl_startfiles[1] = pathjoin(musl_lib, "/crti.o");
+		musl_endfiles[1] = pathjoin(musl_lib, "/crtn.o");
+		musl_linkcmd[5] = musl_lib;
+		active_startfiles = musl_startfiles;
+		active_nstartfiles = 2;
+		active_endfiles = musl_endfiles;
+		active_nendfiles = 2;
+		active_linkcmd = musl_linkcmd;
+		active_nlinkcmd = 6;
+	} else {
+		arrayaddbuf(&stages[PREPROCESS].cmd, preprocesscmd,
+		            sizeof(preprocesscmd));
+	}
+	arrayaddptr(&stages[COMPILE].cmd, compilecmd);
 	arrayaddbuf(&stages[CODEGEN].cmd, codegencmd, sizeof(codegencmd));
 	arrayaddbuf(&stages[ASSEMBLE].cmd, assemblecmd, sizeof(assemblecmd));
-	arrayaddbuf(&stages[LINK].cmd, linkcmd, sizeof(linkcmd));
+	for (i = 0; i < active_nlinkcmd; i++)
+		arrayaddptr(&stages[LINK].cmd, (void *)active_linkcmd[i]);
 
-	if (hasprefix(target, "x86_64-apple-")) {
+	if (hasprefix(active_target, "x86_64-apple-")) {
 		arch = "x86_64-sysv";
 		qbearch = "amd64_apple";
-	} else if (hasprefix(target, "x86_64-") || hasprefix(target, "amd64-")) {
+	} else if (hasprefix(active_target, "x86_64-") || hasprefix(active_target, "amd64-")) {
 		arch = "x86_64-sysv";
 		qbearch = "amd64_sysv";
-	} else if (hasprefix(target, "aarch64-")) {
+	} else if (hasprefix(active_target, "aarch64-")) {
 		arch = "aarch64";
 		qbearch = "arm64";
-	} else if (hasprefix(target, "riscv64-")) {
+	} else if (hasprefix(active_target, "riscv64-")) {
 		arch = "riscv64";
 		qbearch = "rv64";
-	} else if (hasprefix(target, "i386-")) {
+	} else if (hasprefix(active_target, "i386-")) {
 		arch = "i386";
 		qbearch = "i386";
 	} else {
-		fatal("unsupported target '%s'", target);
+		fatal("unsupported target '%s'", active_target);
 	}
 	/* Zehnix patch: the -t <arch> additions are deferred until
 	 * after argument parsing (see the cmdbase loop below) so a
@@ -564,7 +648,7 @@ ignore:
 			arrayaddptr(&stages[LINK].cmd, "pthread");
 		} else if (strcmp(arg, "-dumpmachine") == 0) {
 			/* print target and exit */
-			puts(target);
+			puts(active_target);
 			return 0;
 		} else {
 			if (arg[2] != '\0' && strchr("cESsv", arg[1]))

@@ -1,0 +1,106 @@
+--- a/cc.h
++++ b/cc.h
+@@ -116,6 +116,7 @@
+ 		} array;
+ 		struct {
+ 			bool isvararg;
++			bool noproto;
+ 			struct decl *params;
+ 			size_t nparam;
+ 		} func;
+--- a/decl.c
++++ b/decl.c
+@@ -718,6 +718,7 @@
+ 			t = mktype(TYPEFUNC, 0);
+ 			t->qual = QUALNONE;
+ 			t->u.func.isvararg = false;
++			t->u.func.noproto = false;
+ 			t->u.func.params = NULL;
+ 			t->u.func.nparam = 0;
+ 			paramend = &t->u.func.params;
+@@ -748,6 +749,8 @@
+ 			if (t->u.func.nparam == 1 && !t->u.func.isvararg && d->type->kind == TYPEVOID && !d->name) {
+ 				t->u.func.params = NULL;
+ 				t->u.func.nparam = 0;
++			} else if (t->u.func.nparam == 0 && !t->u.func.isvararg) {
++				t->u.func.noproto = true;
+ 			}
+ 			listinsert(ptr->prev, &t->link);
+ 			allowedattr = 0;
+@@ -1391,6 +1394,23 @@
+ 				d->hidden = true;
+ 			if (a.kind & ATTRUSED)
+ 				d->used = true;
++			/* cproc-linux: QBE has no declaration for an undefined
++			 * extern symbol, so weak/hidden attributes on an extern
++			 * declaration (e.g. musl's weak hidden _DYNAMIC) were lost
++			 * and the assembler emitted a strong undefined reference.
++			 * Emit the assembler weak/hidden directives directly. */
++			if (!f && d->weak && d->linkage == LINKEXTERN && !d->defined) {
++				const char *sym = d->asmname ? d->asmname : d->name;
++				size_t sl = strlen(sym), bl = sl + 32;
++				char *raw = xmalloc(bl);
++				int rn = 0;
++				rn += snprintf(raw + rn, bl - (size_t)rn, ".weak %s\n", sym);
++				if (d->hidden && rn > 0 && (size_t)rn < bl)
++					rn += snprintf(raw + rn, bl - (size_t)rn, ".hidden %s\n", sym);
++				if (rn > 0 && (size_t)rn < bl)
++					emitrawasm(raw, (size_t)rn);
++				free(raw);
++			}
+ 			if (a.alias) {
+ 				d->aliasname = a.alias;
+ 				if (!f)
+--- a/type.c
++++ b/type.c
+@@ -37,7 +37,7 @@
+ 
+ struct type typefloat   = FLTTYPE(TYPEFLOAT, 4);
+ struct type typedouble  = FLTTYPE(TYPEDOUBLE, 8);
+-struct type typeldouble = FLTTYPE(TYPELDOUBLE, 16);
++struct type typeldouble = FLTTYPE(TYPELDOUBLE, 8);
+ 
+ struct type typenullptr = {.kind = TYPENULLPTR, .size = 8, .align = 8, .prop = PROPSCALAR};
+ 
+@@ -186,6 +186,8 @@
+ 	case TYPEFUNC:
+ 		if (t1->u.func.isvararg != t2->u.func.isvararg)
+ 			return false;
++		if (t1->u.func.noproto || t2->u.func.noproto)
++			goto derived;
+ 		for (p1 = t1->u.func.params, p2 = t2->u.func.params; p1 && p2; p1 = p1->next, p2 = p2->next) {
+ 			if (!typecompatible(p1->type, p2->type))
+ 				return false;
+--- a/qbe.c
++++ b/qbe.c
+@@ -685,12 +685,15 @@
+ 	int align;
+ 
+ 	assert(!d->type->incomplete);
++	bool vla = (d->type->prop & PROPVM) != 0;
+ 	calcvla(f, d->type);
+ 	end = f->end;
+ 	{
+ 		bool saved = funcinst_startmode;
+-		funcinst_startmode = true;
+-		f->end = f->start;
++		if (!vla) {
++			funcinst_startmode = true;
++			f->end = f->start;
++		}
+ 		if (d->type->size) {
+ 			v = mkintconst(d->type->size);
+ 		} else if (d->type->kind == TYPEARRAY && d->type->u.array.size) {
+@@ -715,8 +718,10 @@
+ 			v = funcinst(f, IAND, ptrclass, v, mkintconst(-align));
+ 		}
+ 		d->value = v;
+-		f->end = end;
+-		funcinst_startmode = saved;
++		if (!vla) {
++			f->end = end;
++			funcinst_startmode = saved;
++		}
+ 	}
+ }
+ 

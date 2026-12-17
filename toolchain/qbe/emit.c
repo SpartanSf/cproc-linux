@@ -85,23 +85,27 @@ emitdat(Dat *d, FILE *f)
 		zero = 0;
 		break;
 	case DEnd:
+		p = d->name[0] == '"' ? "" : T.assym;
 		if (d->lnk->common) {
 			if (zero == -1)
 				die("invalid common data definition");
-			p = d->name[0] == '"' ? "" : T.assym;
 			fprintf(f, ".comm %s%s,%"PRId64,
 				p, d->name, zero);
 			if (d->lnk->align)
 				fprintf(f, ",%d", d->lnk->align);
 			fputc('\n', f);
 		}
-		else if (zero != -1) {
-			emitlnk(d->name, d->lnk, SecBss, f);
-			if (!T.apple) {
-				p = d->name[0] == '"' ? "" : T.assym;
-				fprintf(f, "\t.type %s%s, @object\n", p, d->name);
+		else {
+			if (zero != -1) {
+				emitlnk(d->name, d->lnk, SecBss, f);
+				if (!T.apple)
+					fprintf(f, "\t.type %s%s, @object\n", p, d->name);
+				fprintf(f, "\t.fill %"PRId64",1,0\n", zero);
 			}
-			fprintf(f, "\t.fill %"PRId64",1,0\n", zero);
+			/* Object symbol size (needed by Linux 7.4 modpost). */
+			if (!T.apple)
+				fprintf(f, "\t.size %s%s, .-%s%s\n",
+					p, d->name, p, d->name);
 		}
 		break;
 	case DZ:

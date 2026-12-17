@@ -5,5 +5,5 @@ function w $main() {
 	%.1 =w call extern $puts(l $.Lstring.2)
 	ret 0
 }
-section ".rodata.str1.1" "aMS"
+section ".rodata" "a"
 data $.Lstring.2 = align 1 { b "hello\000", }

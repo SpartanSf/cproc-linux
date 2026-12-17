@@ -1,0 +1,11 @@
+--- a/include/platform.h
++++ b/include/platform.h
+@@ -135,7 +135,7 @@
+ 
+ /* Make all declarations hidden (-fvisibility flag only affects definitions) */
+ /* (don't include system headers after this until corresponding pop!) */
+-#if __GNUC_PREREQ(4,1) && !defined(__CYGWIN__)
++#if __GNUC_PREREQ(4,1) && !defined(__CYGWIN__) && !defined(__cproc__)
+ # define PUSH_AND_SET_FUNCTION_VISIBILITY_TO_HIDDEN _Pragma("GCC visibility push(hidden)")
+ # define POP_SAVED_FUNCTION_VISIBILITY              _Pragma("GCC visibility pop")
+ #else

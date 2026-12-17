@@ -44,6 +44,7 @@ scopeinit(void)
 		{.name = "__builtin_strncpy",     .kind = DECLBUILTIN, .u.builtin = BUILTINSTRNCPY},
 		{.name = "__builtin_strcat",      .kind = DECLBUILTIN, .u.builtin = BUILTINSTRCAT},
 		{.name = "__builtin_strncat",     .kind = DECLBUILTIN, .u.builtin = BUILTINSTRNCAT},
+		{.name = "__builtin_strcmp",      .kind = DECLBUILTIN, .u.builtin = BUILTINSTRCMP},
 		{.name = "__builtin_strlen",      .kind = DECLBUILTIN, .u.builtin = BUILTINSTRLEN},
 		{.name = "__builtin_alloca_uninitialized", .kind = DECLBUILTIN, .u.builtin = BUILTINALLOCAUNINIT},
 		{.name = "__builtin_extract_return_addr", .kind = DECLBUILTIN, .u.builtin = BUILTINEXTRACTRETADDR},

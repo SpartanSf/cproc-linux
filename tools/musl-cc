@@ -1,0 +1,38 @@
+#!/bin/sh
+# Compile/link a static x86_64 Linux ELF against the cproc-built musl libc.
+# No gcc/clang is invoked: the pipeline is
+#   shared build/bin/cpp -> shared build/bin/cproc-qbe -> shared build/bin/qbe
+#   -> shared build/binutils/bin/as -> host GNU ld (via the shared
+#      build/bin/cproc driver's musl mode, CPROC_MUSL_PREFIX=build/musl)
+# Usage: tools/musl-cc [cproc driver options] source... [-o output]
+# For TLS-using C code (__thread / _Thread_local) the replacement as rejects
+# TLS relocations; use
+#   MUSL_CC_AS=/usr/bin/as tools/musl-cc ...
+# to assemble with GNU as instead.  Static musl libc itself and ordinary C
+# code build with the shared replacement as.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+PREFIX=$ROOT/build/musl
+CPROC=$ROOT/build/bin/cproc
+
+if [ ! -x "$CPROC" ] || [ ! -f "$PREFIX/lib/libc.a" ]; then
+    echo "musl-cc: musl is not built; run tools/build-musl.sh first" >&2
+    exit 1
+fi
+
+export CPROC_MUSL_PREFIX="$PREFIX"
+
+if [ -n "${MUSL_CC_AS:-}" ]; then
+    asdir=$(CDPATH= cd -- "$(dirname -- "$MUSL_CC_AS")" && pwd)
+    # Put the chosen as directory first so its 'as' wins over the shared
+    # replacement as in build/binutils/path.
+    PATH="$asdir:$ROOT/build/binutils/path:$PATH"
+else
+    # Shared replacement as + host GNU ld (build/binutils/path has no ld;
+    # the replacement ld requires a linker script and is not used for
+    # ordinary static executables).
+    PATH="$ROOT/build/binutils/path:$PATH"
+fi
+export PATH
+
+exec "$CPROC" -I"$PREFIX/include" "$@"

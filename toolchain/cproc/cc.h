@@ -116,6 +116,7 @@ struct type {
 		} array;
 		struct {
 			bool isvararg;
+			bool noproto;
 			struct decl *params;
 			size_t nparam;
 		} func;
@@ -183,6 +184,7 @@ enum builtinkind {
 	BUILTINSTRNCPY,
 	BUILTINSTRCAT,
 	BUILTINSTRNCAT,
+	BUILTINSTRCMP,
 	BUILTINSTRLEN,
 	BUILTINALLOCAUNINIT,
 	BUILTINEXTRACTRETADDR,

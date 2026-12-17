@@ -147,6 +147,59 @@ static inline void sb_adds(struct sbuf *sb, const char *s)
     if (n != 0) sb_addn(sb, s, n);
 }
 
+/* cproc-linux: text-based preprocessing must not let adjacent tokens
+ * from a macro expansion merge with surrounding tokens when cproc later
+ * re-lexes the expanded text (e.g. ABMON_1+tm or D(0xe) expanding to
+ * 0xe+16). Keep the tokens separate with a space when tokenizing the
+ * concatenation would differ. */
+static int
+cpp_tok_boundary(int a, int b)
+{
+    if (a == 0 || b == 0) return 0;
+    if (a == ' ' || a == '\t' || a == '\n' || a == '\r' ||
+        b == ' ' || b == '\t' || b == '\n' || b == '\r')
+        return 0;
+    if (isalnum((unsigned char)a) || a == '_') {
+        /* Only a numeric token ending in a digit can merge with '.' into
+         * a pp-number; an identifier followed by '.' stays two tokens
+         * (and must not gain a space inside # stringification). */
+        if (b == '.')
+            return isdigit((unsigned char)a);
+        return isalnum((unsigned char)b) || b == '_' ||
+               b == '+' || b == '-' || b == '"' || b == '\'';
+    }
+    if (a == '.')
+        return b == '.' || isdigit((unsigned char)b);
+    if (strchr("+-*/%&|^<>=!#", a) != NULL) {
+        /* A "//" spanning a macro expansion boundary is intentional in
+         * kernel trace include paths (__stringify(TRACE_INCLUDE_PATH/x.h)
+         * with a trailing '/'), so leave slash pairs alone. */
+        if (a == '/' && b == '/')
+            return 0;
+        return strchr("+-*/%&|^<>=!#/", b) != NULL;
+    }
+    return 0;
+}
+
+static void
+sb_add_boundary(struct sbuf *sb, const char *s, size_t n, const char *after)
+{
+    if (n == 0) return;
+    if (sb->len && cpp_tok_boundary((unsigned char)sb->data[sb->len - 1],
+                                    (unsigned char)s[0]))
+        sb_addc(sb, ' ');
+    sb_addn(sb, s, n);
+    if (after && *after &&
+        cpp_tok_boundary((unsigned char)s[n - 1], (unsigned char)*after))
+        sb_addc(sb, ' ');
+}
+
+static void
+sb_adds_boundary(struct sbuf *sb, const char *s, const char *after)
+{
+    sb_add_boundary(sb, s, strlen(s), after);
+}
+
 static void sb_fill(struct sbuf *sb, char c, size_t n)
 {
     if (n == 0) return;
@@ -744,6 +797,103 @@ static int detect_guard(const char *src, char *guard, size_t gsz,
 
 static char *expand_text(const char *input);
 
+/* cproc-linux: track macros expanded while prescanning a function-like
+ * macro argument.  Argument expansion results are substituted into the
+ * replacement list and rescanned; if a macro that was already expanded
+ * still appears in that result (e.g. a self-referential object macro
+ * "#define cur_file (G.cur_file)"), a second rescan would expand it
+ * again.  Detect that case and substitute the raw argument instead so
+ * the single replacement rescan expands it once. */
+static struct macro **prescan_log;
+static int prescan_nlog, prescan_cap;
+static int prescan_depth;
+
+static void
+prescan_log_push(struct macro *m)
+{
+    if (prescan_depth <= 0) return;
+    if (prescan_nlog == prescan_cap) {
+        int nc = prescan_cap ? prescan_cap * 2 : 32;
+        struct macro **nb = (struct macro **)realloc(prescan_log,
+                                 (size_t)nc * sizeof(*nb));
+        if (nb == NULL) { fprintf(stderr, "cpp: out of memory\n"); exit(1); }
+        prescan_log = nb;
+        prescan_cap = nc;
+    }
+    prescan_log[prescan_nlog++] = m;
+}
+
+static int
+macro_is_identity(const struct macro *m)
+{
+    if (m->is_func || m->body == NULL) return 0;
+    const char *b = m->body;
+    while (*b == ' ' || *b == '\t' || *b == '\n' || *b == '\r') b++;
+    size_t n = strlen(b);
+    while (n > 0 && (b[n - 1] == ' ' || b[n - 1] == '\t' ||
+                     b[n - 1] == '\n' || b[n - 1] == '\r'))
+        n--;
+    return n == m->namelen && memcmp(b, m->name, n) == 0;
+}
+
+static int
+prescan_has_residual(const char *s, int start)
+{
+    const char *p = s;
+    while (*p != '\0') {
+        if (*p == '"' || *p == '\'') {
+            char q = *p++;
+            while (*p != '\0' && *p != q) {
+                if (*p == '\\' && p[1] != '\0') p++;
+                p++;
+            }
+            if (*p != '\0') p++;
+            continue;
+        }
+        if (is_ident_start(*p)) {
+            const char *id = p;
+            do { p++; } while (is_ident_cont(*p));
+            size_t n = (size_t)(p - id);
+            for (int k = start; k < prescan_nlog; k++) {
+                struct macro *m = prescan_log[k];
+                /* Only object-like self-reference needs the raw-argument
+                 * fallback (e.g. "#define cur_file (G.cur_file)").  Applying
+                 * it when a function-like macro was expanded during the
+                 * prescan breaks legitimate nesting: Linux's min() expands
+                 * to a BUILD_BUG_ON_MSG() call inside the argument of an
+                 * outer BUILD_BUG_ON_MSG(), and falling back to the raw
+                 * argument leaves that inner call unexpandable because the
+                 * outer macro is disabled while its replacement is
+                 * rescanned. */
+                if (m != NULL && m->namelen == n &&
+                    memcmp(m->name, id, n) == 0 &&
+                    !m->is_func && !macro_is_identity(m))
+                    return 1;
+            }
+            continue;
+        }
+        p++;
+    }
+    return 0;
+}
+
+static char *
+expand_arg_for_subst(const char *arg)
+{
+    int start = prescan_nlog;
+    prescan_depth++;
+    char *ex = expand_text(arg);
+    prescan_depth--;
+    int residual = prescan_has_residual(ex, start);
+    if (prescan_depth == 0)
+        prescan_nlog = 0;
+    if (residual) {
+        free(ex);
+        return xstrdup_cpp(arg);
+    }
+    return ex;
+}
+
 /* cproc-linux: rescan boundary between a macro expansion and the
  * following input tokens.  Needed for the common idiom
  * CONCATENATE(name_, N)(args) where a function-like macro name is
@@ -751,7 +901,7 @@ static char *expand_text(const char *input);
  * enclosing text.  Returns nonzero when the rest of *p was consumed. */
 static int join_depth;
 static int
-append_expansion(struct sbuf *sb, char *ex, const char *p)
+append_expansion(struct sbuf *sb, char *ex, const char *p, struct macro *origin)
 {
     const char *end = ex + strlen(ex);
     const char *t = end;
@@ -769,7 +919,10 @@ append_expansion(struct sbuf *sb, char *ex, const char *p)
         memcpy(id, t, idlen);
         id[idlen] = '\0';
         m2 = find_macro(id);
-        if (m2 != NULL && m2->is_func) {
+        /* Do not re-invoke the macro whose expansion just produced this
+         * trailing name (e.g. BusyBox "#define xstrtou(rest) xstrtou##rest"
+         * followed by "(params)"); it is disabled in its own expansion. */
+        if (m2 != NULL && m2->is_func && m2 != origin) {
             const char *q = p;
             while (*q == ' ' || *q == '\t' || *q == '\n') q++;
             if (*q == '(') {
@@ -790,7 +943,7 @@ append_expansion(struct sbuf *sb, char *ex, const char *p)
             }
         }
     }
-    sb_adds(sb, ex);
+    sb_adds_boundary(sb, ex, p);
     return 0;
 }
 
@@ -851,7 +1004,11 @@ static char *expand_macro_body(struct macro *m, char **args, int nargs)
     for (int k = 0; k < MAX_PARAMS; k++) cache[k] = NULL;
     const char *p = m->body;
     int in_dq = 0, in_sq = 0;
+    int paste_next = 0;
+    int just_pasted = 0; /* previous loop token was ## */
     while (*p != '\0') {
+        int pasted = just_pasted;
+        just_pasted = 0;
         if (!in_dq && !in_sq && p[0] == '#' && p[1] != '#') {
             p++;
             while (*p == ' ' || *p == '\t') p++;
@@ -882,6 +1039,7 @@ static char *expand_macro_body(struct macro *m, char **args, int nargs)
                 const char *idp = p;
                 char nextid[128];
                 read_cpp_ident(&idp, nextid, sizeof(nextid));
+                int consumed = 0;
                 for (int k = 0; k < m->nparam; k++) {
                     if (strcmp(m->params[k], nextid) == 0 && m->is_variadic && k == m->nparam - 1) {
                         char *exsp = (k < nargs) ? expand_text(args[k]) : xstrdup_cpp("");
@@ -897,10 +1055,16 @@ static char *expand_macro_body(struct macro *m, char **args, int nargs)
                                 sb.data[sb.len] = '\0';
                             }
                             p = idp;
+                            consumed = 1;
                         }
                     }
                 }
+                if (!consumed)
+                    paste_next = 1;
+            } else {
+                paste_next = 1;
             }
+            just_pasted = 1;
             continue;
         }
         if (in_dq) {
@@ -952,26 +1116,35 @@ static char *expand_macro_body(struct macro *m, char **args, int nargs)
                 /* Do not pre-expand if immediately before/after ## */
                 const char *after = p;
                 while (*after == ' ' || *after == '\t') after++;
-                if (after[0] == '#' && after[1] == '#') {
-                    sb_adds(&sb, args[matched]);
-                } else {
+                int next_is_paste = after[0] == '#' && after[1] == '#';
+                const char *sub = args[matched];
+                if (!next_is_paste && !pasted) {
                     /* Expand each macro argument once and reuse the
                      * result for every occurrence (so __COUNTER__ inside
                      * an argument yields one consistent token). */
                     if (cache[matched] == NULL)
-                        cache[matched] = expand_text(args[matched]);
-                    sb_adds(&sb, cache[matched]);
+                        cache[matched] = expand_arg_for_subst(args[matched]);
+                    sub = cache[matched];
+                }
+                if (paste_next) {
+                    sb_adds(&sb, sub);
+                    paste_next = 0;
+                } else {
+                    sb_adds_boundary(&sb, sub, next_is_paste ? NULL : p);
                 }
             } else {
                 sb_adds(&sb, id);
+                paste_next = 0;
             }
             continue;
         }
         {
             const char *s = p;
             while (!cpp_body_sp[(unsigned char)*p]) p++;
-            if (p > s)
+            if (p > s) {
                 sb_addn(&sb, s, (size_t)(p - s));
+                paste_next = 0;
+            }
             if (*p == '\0')
                 break;
         }
@@ -1069,10 +1242,11 @@ static char *expand_text(const char *input)
                 continue;
             }
             if (!m->is_func) {
+                prescan_log_push(m);
                 m->expanding = 1;
                 char *ex = expand_text(m->body);
                 m->expanding = 0;
-                if (append_expansion(&sb, ex, p))
+                if (append_expansion(&sb, ex, p, m))
                     return sb.data;
                 free(ex);
                 continue;
@@ -1158,12 +1332,13 @@ static char *expand_text(const char *input)
              * macro itself is disabled only while rescanning its own
              * replacement list (so nested F(F(x)) expands). */
             char *rep = expand_macro_body(m, args, nargs);
+            prescan_log_push(m);
             m->expanding = 1;
             char *ex  = expand_text(rep);
             m->expanding = 0;
             free(rep);
             for (int k = 0; k < nargs; k++) free(args[k]);
-            if (append_expansion(&sb, ex, p))
+            if (append_expansion(&sb, ex, p, m))
                 return sb.data;
             free(ex);
             continue;

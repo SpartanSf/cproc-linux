@@ -228,7 +228,12 @@ foldscale(Ref r, Ref *newidx, int *scale, Fn *fn)
 	d = t->def;
 	if (!d || d->op != Omul || d->cls != Kl)
 		return 0;
-	if (iselblk && t->bid == iselblk->id)
+	/* tmp[].def pointers are only valid during isel for instructions
+	 * in the current block that have not been selected yet: earlier
+	 * blocks' instruction arrays have already been rewritten in place.
+	 * Match leabuild()/selfoldload() and only fold definitions between
+	 * iselblk->ins and the current instruction. */
+	if (!iselblk || d < iselblk->ins || d >= iselins)
 		return 0;
 	for (m = 0; m < 2; m++) {
 		Ref c = d->arg[m], x = d->arg[1-m];

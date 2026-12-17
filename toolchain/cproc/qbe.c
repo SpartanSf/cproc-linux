@@ -685,12 +685,15 @@ funcalloc(struct func *f, struct decl *d)
 	int align;
 
 	assert(!d->type->incomplete);
+	bool vla = (d->type->prop & PROPVM) != 0;
 	calcvla(f, d->type);
 	end = f->end;
 	{
 		bool saved = funcinst_startmode;
-		funcinst_startmode = true;
-		f->end = f->start;
+		if (!vla) {
+			funcinst_startmode = true;
+			f->end = f->start;
+		}
 		if (d->type->size) {
 			v = mkintconst(d->type->size);
 		} else if (d->type->kind == TYPEARRAY && d->type->u.array.size) {
@@ -700,23 +703,31 @@ funcalloc(struct func *f, struct decl *d)
 			v = mkintconst(1);
 		}
 		align = d->u.obj.align;
-		switch (align) {
-	case 1:
-	case 2:
-	case 4:  op = IALLOC4; break;
-	case 8:  op = IALLOC8; break;
-	default: v = funcinst(f, IADD, ptrclass, v, mkintconst(align - 16));  /* fallthrough */
-	case 16: op = IALLOC16; break;
-		}
-		v = funcinst(f, op, ptrclass, v, NULL);
 		if (align > 16) {
-			/* TODO: implement alloc32 in QBE and use that instead */
-			v = funcinst(f, IADD, ptrclass, v, mkintconst(align - 16));
+			/* QBE only provides 16-byte stack allocation, and
+			 * kernel builds (-mpreferred-stack-boundary=3) allow
+			 * the frame base to be only 8-byte aligned.  Reserve
+			 * align-1 extra bytes and round the pointer up so the
+			 * result is aligned regardless of the base alignment. */
+			v = funcinst(f, IADD, ptrclass, v, mkintconst(align - 1));
+			v = funcinst(f, IALLOC16, ptrclass, v, NULL);
+			v = funcinst(f, IADD, ptrclass, v, mkintconst(align - 1));
 			v = funcinst(f, IAND, ptrclass, v, mkintconst(-align));
+		} else {
+			switch (align) {
+			case 1:
+			case 2:
+			case 4:  op = IALLOC4; break;
+			case 8:  op = IALLOC8; break;
+			default: op = IALLOC16; break;
+			}
+			v = funcinst(f, op, ptrclass, v, NULL);
 		}
 		d->value = v;
-		f->end = end;
-		funcinst_startmode = saved;
+		if (!vla) {
+			f->end = end;
+			funcinst_startmode = saved;
+		}
 	}
 }
 
@@ -1621,6 +1632,9 @@ emit_libc_builtin(struct func *f, struct expr *e)
 		argtypes[0] = mkpointertype(&typevoid, QUALNONE);
 		argtypes[1] = mkpointertype(&typevoid, QUALNONE);
 		argtypes[2] = &typeulong; break;
+	case BUILTINSTRCMP: name = "strcmp"; nargs = 2;
+		argtypes[0] = mkpointertype(&typevoid, QUALNONE);
+		argtypes[1] = mkpointertype(&typevoid, QUALNONE); break;
 	case BUILTINSTRLEN: name = "strlen"; nargs = 1;
 		argtypes[0] = mkpointertype(&typevoid, QUALNONE); break;
 	default: fatal("internal error: bad libc builtin");
@@ -2216,6 +2230,7 @@ funcexpr(struct func *f, struct expr *e)
 		case BUILTINSTRNCPY:
 		case BUILTINSTRCAT:
 		case BUILTINSTRNCAT:
+		case BUILTINSTRCMP:
 		case BUILTINSTRLEN:
 			return emit_libc_builtin(f, e);
 		default:
@@ -3176,6 +3191,7 @@ enum asmkind {
 	ASM_MEM,
 	ASM_IMM,
 	ASM_SP, /* "+r"(current_stack_pointer) pseudo-operand */
+	ASM_FLAG, /* "=@cc<cond>" flag output (GCC flag output constraint) */
 };
 
 struct asmop {
@@ -3185,6 +3201,7 @@ struct asmop {
 	int out, in, early;
 	enum asmkind kind;
 	int reg, tied, fixedreg;
+	const char *flagcc;
 	struct asmimm imm;
 };
 
@@ -3452,6 +3469,10 @@ asmexpand(struct asbuf *b, const char *tmpl, struct asmop *ops, size_t nops,
 		if (idx < 0 || (size_t)idx >= nops)
 			asmerr( "asm operand number %d out of range", idx);
 		struct asmop *o = &ops[idx];
+		if (o->kind == ASM_FLAG) {
+			asmerr( "flag output operand cannot be referenced in asm template");
+			return;
+		}
 		if (o->kind == ASM_IMM) {
 			if (mod == 'a') {
 				if (o->imm.sym)
@@ -4980,6 +5001,9 @@ asmlower(struct func *f, const char *tmpl, struct asmop *o, size_t nops,
 	const char *p;
 	int vload = (isvolatile || clobmem) != 0;
 
+	for (size_t i = 0; i < nops; i++)
+		if (o[i].kind == ASM_FLAG)
+			return false; /* generic thunk handles flag outputs */
 	if (asmlower_hardreg(f, tmpl, o, nops, nout, nlabels, clobmask,
 	                     extended, isvolatile))
 		return true;
@@ -6677,6 +6701,19 @@ funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
 		o[i].tied = -1;
 		o[i].fixedreg = -1;
 		o[i].reg = -1;
+		/* GCC flag output constraint: "=@cc<cond>" (e.g. =@ccz,
+		 * =@ccc, =@ccnz).  The operand receives a boolean from setcc
+		 * on the flags left by the asm template. */
+		if (strncmp(c, "=@cc", 4) == 0 && c[4] != 0) {
+			if (i >= nout)
+				asmerr( "asm output constraint in input section");
+			o[i].kind = ASM_FLAG;
+			o[i].flagcc = xalloc(strlen(c + 4) + 1);
+			strcpy((char *)o[i].flagcc, c + 4);
+			o[i].out = 1;
+			o[i].in = 0;
+			continue;
+		}
 		if (o[i].cons[0] == '[') {
 			const char *ns = o[i].cons + 1;
 			size_t nl = strlen(ns);
@@ -6788,7 +6825,8 @@ funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
 		for (size_t i = 0; i < nops; i++) {
 			int r;
 
-			if (o[i].kind == ASM_IMM || o[i].kind == ASM_SP)
+			if (o[i].kind == ASM_IMM || o[i].kind == ASM_SP ||
+			    o[i].kind == ASM_FLAG)
 				continue;
 			if (o[i].kind == ASM_REG && o[i].tied >= 0)
 				continue; /* handled after targets are assigned */
@@ -6833,6 +6871,12 @@ funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
 	for (size_t i = 0; i < nops; i++)
 		if (o[i].kind != ASM_IMM && o[i].kind != ASM_SP)
 			hasblock = true;
+	if (!hasblock) {
+		/* flag outputs alone also need the thunk block */
+		for (size_t i = 0; i < nops; i++)
+			if (o[i].kind == ASM_FLAG)
+				hasblock = true;
+	}
 	if (nlabels)
 		lblslot = slotw * nops;
 
@@ -6894,7 +6938,8 @@ funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
 			sbprintf(&tb, "\tmovl $0, %u(%%%s)\n", lblslot,
 			         asmregfull(basereg));
 		for (size_t i = 0; i < nops; i++) {
-			if (o[i].kind == ASM_IMM || o[i].kind == ASM_SP)
+			if (o[i].kind == ASM_IMM || o[i].kind == ASM_SP ||
+			    o[i].kind == ASM_FLAG)
 				continue;
 			if (o[i].kind == ASM_REG && !o[i].in)
 				continue;
@@ -6903,8 +6948,17 @@ funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
 			         slotw * i, asmregfull(basereg),
 			         asmregfull(o[i].reg));
 		}
+		for (size_t i = 0; i < nops; i++)
+			if (o[i].kind == ASM_FLAG)
+				sbprintf(&tb, wide ? "\tmovq $0, %zu(%%%s)\n"
+				                   : "\tmovl $0, %zu(%%%s)\n",
+				         slotw * i, asmregfull(basereg));
 	}
 	asmexpand(&tb, tmpl, o, nops, labels, nlabels, lblpfx, uniq, extended);
+	for (size_t i = 0; i < nops; i++)
+		if (o[i].kind == ASM_FLAG)
+			sbprintf(&tb, "\n\tset%s %zu(%%%s)\n", o[i].flagcc,
+			         slotw * i, asmregfull(basereg));
 	sbprintf(&tb, "\n%s:\n", after);
 	if (hasblock) {
 		for (size_t i = 0; i < nops; i++) {
@@ -6996,7 +7050,7 @@ funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
 		struct type *t = o[i].expr->type;
 		struct value *v;
 
-		if (o[i].kind != ASM_REG || !o[i].out)
+		if ((o[i].kind != ASM_REG && o[i].kind != ASM_FLAG) || !o[i].out)
 			continue;
 		v = funcinst(f, slotload, slotcls,
 		             asmslot(f, blk, slotw * i), NULL);
@@ -7618,7 +7672,12 @@ emitdataraw(struct decl *d, struct init *init)
 		printf("section \"%s\" \"%s\"\n", d->section, fl);
 	} else if (d->u.obj.storage != SDTHREAD && decl_readonly(d)) {
 		if (decl_isstring(d))
-			puts("section \".rodata.str1.1\" \"aMS\"");
+			/* cproc-linux busybox fix: string literals in a
+			 * SHF_MERGE|SHF_STRINGS section lose the tail after an
+			 * embedded NUL when GNU ld merges them (breaks BusyBox
+			 * getopt32("^...\0-2") option strings).  Use plain
+			 * non-mergeable .rodata for string literals. */
+			puts("section \".rodata\" \"a\"");
 		else
 			puts("section \".rodata\" \"a\"");
 	}

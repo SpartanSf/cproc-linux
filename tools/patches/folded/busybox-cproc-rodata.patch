@@ -1,0 +1,16 @@
+--- a/qbe.c
++++ b/qbe.c
+@@ -7672,7 +7672,12 @@
+ 		printf("section \"%s\" \"%s\"\n", d->section, fl);
+ 	} else if (d->u.obj.storage != SDTHREAD && decl_readonly(d)) {
+ 		if (decl_isstring(d))
+-			puts("section \".rodata.str1.1\" \"aMS\"");
++			/* cproc-linux busybox fix: string literals in a
++			 * SHF_MERGE|SHF_STRINGS section lose the tail after an
++			 * embedded NUL when GNU ld merges them (breaks BusyBox
++			 * getopt32("^...\0-2") option strings).  Use plain
++			 * non-mergeable .rodata for string literals. */
++			puts("section \".rodata\" \"a\"");
+ 		else
+ 			puts("section \".rodata\" \"a\"");
+ 	}

@@ -1018,6 +1018,9 @@ builtinfunc(struct scope *s, enum builtinkind kind)
 			(kind == BUILTINSTRCPY || kind == BUILTINSTRCAT) ? 2 : 3,
 			mkpointertype(&typevoid, QUALNONE));
 		break;
+	case BUILTINSTRCMP:
+		e = mkbuiltin_call(s, kind, 2, &typeint);
+		break;
 	case BUILTINSTRLEN:
 		e = mkbuiltin_call(s, kind, 1, &typeulong);
 		break;

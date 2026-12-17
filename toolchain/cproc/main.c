@@ -53,6 +53,14 @@ main(int argc, char *argv[])
 	} ARGEND
 
 	targinit(target);
+	/* cproc-linux musl builds (musl float.h defines LDBL_* as double):
+	 * the shared driver selects this via CPROC_LONG_DOUBLE_64 when
+	 * CPROC_MUSL_PREFIX is set.  Default stays reject-at-codegen. */
+	if (getenv("CPROC_LONG_DOUBLE_64") && *getenv("CPROC_LONG_DOUBLE_64") &&
+	    strcmp(getenv("CPROC_LONG_DOUBLE_64"), "0") != 0) {
+		typeldouble.size = 8;
+		typeldouble.align = 8;
+	}
 
 	if (output && !freopen(output, "w", stdout))
 		fatal("open %s:", output);

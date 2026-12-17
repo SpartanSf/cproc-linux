@@ -1145,28 +1145,94 @@ emitins(Ins i, E *e)
 			"\t.long 20\n"
 			"\t.popsection\n");
 		break;
-	case Ogetuser1: case Ogetuser2: case Ogetuser4: case Ogetuser8:
-	case Ogetusern1: case Ogetusern2: case Ogetusern4: case Ogetusern8: {
+	case Ogetuser1: case Ogetuser2: case Ogetuser4: case Ogetuser8: {
+		/* Linux 7.4 removed the separate __get_user_nocheck_* helpers;
+		 * checked get_user() uses __get_user_N. */
 		static char *const names[] = {
 			"__get_user_1", "__get_user_2", "__get_user_4", "__get_user_8",
-			"__get_user_nocheck_1", "__get_user_nocheck_2",
-			"__get_user_nocheck_4", "__get_user_nocheck_8",
 		};
-		int base = (i.op >= Ogetusern1) ?
-			(int)(i.op - Ogetusern1) + 4 : (int)(i.op - Ogetuser1);
+		int base = (int)(i.op - Ogetuser1);
 		fprintf(e->f, "\tcall %s\n", names[base]);
 		break;
 	}
-	case Oputuser1: case Oputuser2: case Oputuser4: case Oputuser8:
-	case Oputusern1: case Oputusern2: case Oputusern4: case Oputusern8: {
+	case Ogetusern1: case Ogetusern2: case Ogetusern4: case Ogetusern8: {
+		/* Userspace tests/mock builds still expect the historical
+		 * __get_user_nocheck_* helper ABI.  Kernel builds
+		 * (QBE_CMODEL_KERNEL) inline the unchecked load with a
+		 * uaccess exception-table entry instead, because Linux 7.4
+		 * removed the separate __get_user_nocheck_* helpers and the
+		 * checked helpers reject kernel addresses via USER_PTR_MAX. */
+		if (!qbe_kernel_cmodel) {
+			static char *const names[] = {
+				"__get_user_nocheck_1", "__get_user_nocheck_2",
+				"__get_user_nocheck_4", "__get_user_nocheck_8",
+			};
+			int base = (int)(i.op - Ogetusern1);
+			fprintf(e->f, "\tcall %s\n", names[base]);
+			break;
+		}
+		static uint guseq;
+		uint id = ++guseq;
+		int w = (int)(i.op - Ogetusern1);
+		char *mov = w == 0 ? "movzbl" : w == 1 ? "movzwl" :
+		            w == 2 ? "movl" : "movq";
+		char *dst = w == 3 ? "%rdx" : "%edx";
+		fprintf(e->f, ".Lcproc_gu%u_load:\n\t%s (%%rax), %s\n",
+			id, mov, dst);
+		fprintf(e->f, "\txorl %%eax, %%eax\n\tjmp .Lcproc_gu%u_done\n",
+			id);
+		fprintf(e->f, ".Lcproc_gu%u_fault:\n\txorl %%edx, %%edx\n"
+			"\tmovl $-14, %%eax\n.Lcproc_gu%u_done:\n", id, id);
+		fprintf(e->f,
+			"\t.pushsection \"__ex_table\",\"a\"\n"
+			"\t.balign 4\n"
+			"\t.long .Lcproc_gu%u_load - .\n"
+			"\t.long .Lcproc_gu%u_fault - .\n"
+			"\t.long 3\n"
+			"\t.popsection\n", id, id);
+		break;
+	}
+	case Oputuser1: case Oputuser2: case Oputuser4: case Oputuser8: {
 		static char *const names[] = {
 			"__put_user_1", "__put_user_2", "__put_user_4", "__put_user_8",
-			"__put_user_nocheck_1", "__put_user_nocheck_2",
-			"__put_user_nocheck_4", "__put_user_nocheck_8",
 		};
-		int base = (i.op >= Oputusern1) ?
-			(int)(i.op - Oputusern1) + 4 : (int)(i.op - Oputuser1);
+		int base = (int)(i.op - Oputuser1);
 		fprintf(e->f, "\tcall %s\n", names[base]);
+		break;
+	}
+	case Oputusern1: case Oputusern2: case Oputusern4: case Oputusern8: {
+		/* See Ogetusern above: kernel builds inline the unchecked
+		 * store (%rcx holds ptr, %rax holds value, error returned in
+		 * %ecx); other builds keep the __put_user_nocheck_* helper. */
+		if (!qbe_kernel_cmodel) {
+			static char *const names[] = {
+				"__put_user_nocheck_1", "__put_user_nocheck_2",
+				"__put_user_nocheck_4", "__put_user_nocheck_8",
+			};
+			int base = (int)(i.op - Oputusern1);
+			fprintf(e->f, "\tcall %s\n", names[base]);
+			break;
+		}
+		static uint puseq;
+		uint id = ++puseq;
+		int w = (int)(i.op - Oputusern1);
+		char *mov = w == 0 ? "movb" : w == 1 ? "movw" :
+		            w == 2 ? "movl" : "movq";
+		char *src = w == 0 ? "%al" : w == 1 ? "%ax" :
+		            w == 2 ? "%eax" : "%rax";
+		fprintf(e->f, ".Lcproc_pu%u_load:\n\t%s %s, (%%rcx)\n",
+			id, mov, src);
+		fprintf(e->f, "\txorl %%ecx, %%ecx\n\tjmp .Lcproc_pu%u_done\n",
+			id);
+		fprintf(e->f, ".Lcproc_pu%u_fault:\n\tmovl $-14, %%ecx\n"
+			".Lcproc_pu%u_done:\n", id, id);
+		fprintf(e->f,
+			"\t.pushsection \"__ex_table\",\"a\"\n"
+			"\t.balign 4\n"
+			"\t.long .Lcproc_pu%u_load - .\n"
+			"\t.long .Lcproc_pu%u_fault - .\n"
+			"\t.long 3\n"
+			"\t.popsection\n", id, id);
 		break;
 	}
 	case Obug: {

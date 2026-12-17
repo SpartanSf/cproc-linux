@@ -47,6 +47,7 @@ typedef struct {
     int new_index;
     uint64_t new_off;
     uint32_t new_sh_name;
+    uint8_t *newdata;
 } Sec;
 
 static void die(const char *msg) { fprintf(stderr, "objcopy: %s\n", msg); exit(1); }
@@ -115,6 +116,9 @@ int main(int argc, char **argv) {
     char *removes[256]; int nremoves = 0;
     char *onlys[256]; int nonlys = 0;
     struct flagset fsets[64]; int nfsets = 0;
+    char *prefix_syms = NULL;
+    char *dumps_name[16], *dumps_path[16]; int ndumps = 0;
+    int wildcard = 0;
     char *inpath = NULL, *outpath = NULL;
     int endopts = 0;
     for (int i = 1; i < argc; i++) {
@@ -178,6 +182,34 @@ int main(int argc, char **argv) {
                     fsets[nfsets].set_flags = fl;
                     nfsets++;
                 }
+            } else if (strcmp(a, "-w") == 0 || strcmp(a, "--wildcard") == 0) {
+                wildcard = 1;
+            } else if (strncmp(a, "--strip-unneeded-symbol=", 24) == 0) {
+                /* accepted; used by Linux 7.4 to hide alias symbols */
+            } else if (strcmp(a, "--dump-section") == 0) {
+                if (++i >= argc) die("missing argument to --dump-section");
+                const char *arg = argv[i];
+                const char *eq = strchr(arg, '=');
+                if (!eq || ndumps >= 16) die("bad --dump-section");
+                dumps_name[ndumps] = xmalloc((size_t)(eq - arg) + 1);
+                memcpy(dumps_name[ndumps], arg, (size_t)(eq - arg));
+                dumps_name[ndumps][eq - arg] = 0;
+                dumps_path[ndumps] = xstrdup(eq + 1);
+                ndumps++;
+            } else if (strncmp(a, "--dump-section=", 15) == 0) {
+                const char *arg = a + 15;
+                const char *eq = strchr(arg, '=');
+                if (!eq || ndumps >= 16) die("bad --dump-section");
+                dumps_name[ndumps] = xmalloc((size_t)(eq - arg) + 1);
+                memcpy(dumps_name[ndumps], arg, (size_t)(eq - arg));
+                dumps_name[ndumps][eq - arg] = 0;
+                dumps_path[ndumps] = xstrdup(eq + 1);
+                ndumps++;
+            } else if (strcmp(a, "--prefix-symbols") == 0) {
+                if (++i >= argc) die("missing argument to --prefix-symbols");
+                prefix_syms = argv[i];
+            } else if (strncmp(a, "--prefix-symbols=", 17) == 0) {
+                prefix_syms = (char *)(a + 17);
             } else if (strcmp(a, "-S") == 0 || strcmp(a, "--strip-all") == 0) {
                 strip_all = 1;
             } else if (strcmp(a, "-g") == 0 || strcmp(a, "--strip-debug") == 0) {
@@ -266,12 +298,93 @@ int main(int argc, char **argv) {
         }
         if (!secs[i].name) secs[i].name = xstrdup("");
     }
+    /* --dump-section name=file */
+    for (int di = 0; di < ndumps; di++) {
+        for (uint32_t i = 1; i < e_shnum; i++) {
+            if (!secs[i].name || strcmp(secs[i].name, dumps_name[di]) != 0)
+                continue;
+            size_t sz = (size_t)secs[i].sh_size;
+            uint8_t *buf = sz ? xcalloc(sz, 1) : NULL;
+            if (secs[i].sh_type != SHT_NOBITS && sz) {
+                if (secs[i].sh_offset + sz > inlen) die("section data out of range");
+                memcpy(buf, in + secs[i].sh_offset, sz);
+            }
+            if (write_file(dumps_path[di], buf ? buf : (const uint8_t *)"", sz, 0644) != 0)
+                die("cannot write dump-section output");
+            free(buf);
+            break;
+        }
+    }
+    /* --prefix-symbols: rewrite every non-empty symbol name with prefix,
+       rebuilding the linked string table and symbol-name offsets. */
+    if (prefix_syms && !out_binary) {
+        size_t plen = strlen(prefix_syms);
+        for (uint32_t i = 1; i < e_shnum; i++) {
+            Sec *sym = &secs[i];
+            if (sym->sh_type != SHT_SYMTAB && sym->sh_type != SHT_DYNSYM)
+                continue;
+            if (sym->sh_link >= e_shnum) continue;
+            Sec *str = &secs[sym->sh_link];
+            if (str->sh_type != SHT_STRTAB) continue;
+            size_t esz = sym->sh_entsize ? (size_t)sym->sh_entsize
+                                         : (is64 ? 24 : 16);
+            size_t nsym = (size_t)(sym->sh_size / esz);
+            const char *oldstr = (const char *)(in + str->sh_offset);
+            size_t oldsz = (size_t)str->sh_size;
+            size_t cap = oldsz + nsym * (plen + 1U) + 2U;
+            uint8_t *nstr = xcalloc(cap, 1);
+            size_t nlen = 1; /* leading NUL */
+            uint8_t *nsyms = xmalloc((size_t)sym->sh_size);
+            memcpy(nsyms, in + sym->sh_offset, (size_t)sym->sh_size);
+            for (size_t k = 0; k < nsym; k++) {
+                uint8_t *sp = nsyms + k * esz;
+                uint32_t oldoff = le32(sp);
+                if (oldoff == 0 || oldoff >= oldsz) continue;
+                const char *oname = oldstr + oldoff;
+                size_t max = oldsz - oldoff;
+                const char *z = memchr(oname, 0, max);
+                if (!z) continue;
+                size_t nl = (size_t)(z - oname);
+                if (nl == 0) continue;
+                uint32_t noff = (uint32_t)nlen;
+                memcpy(nstr + nlen, prefix_syms, plen); nlen += plen;
+                memcpy(nstr + nlen, oname, nl + 1U); nlen += nl + 1U;
+                w32(sp, noff);
+            }
+            sym->newdata = nsyms;
+            str->newdata = nstr;
+            str->sh_size = nlen;
+        }
+    }
     /* Mark removals */
     for (uint32_t i = 0; i < e_shnum; i++) {
         Sec *s = &secs[i];
         if (i == 0) { s->keep = 1; continue; }
         if (i == e_shstrndx) continue;
         if (streq_list(removes, nremoves, s->name)) s->keep = 0;
+        else if (wildcard) {
+            for (int ri = 0; ri < nremoves; ri++) {
+                const char *pat = removes[ri];
+                const char *name = s->name;
+                /* simple '*' glob match */
+                int match = 1;
+                const char *pp = pat, *np = name;
+                while (*pp) {
+                    if (*pp == '*') {
+                        pp++;
+                        if (!*pp) { np += strlen(np); break; }
+                        const char *star = strchr(np, *pp);
+                        if (!star) { match = 0; break; }
+                        np = star;
+                        continue;
+                    }
+                    if (*np != *pp) { match = 0; break; }
+                    np++; pp++;
+                }
+                if (match && *np) match = 0;
+                if (match) { s->keep = 0; break; }
+            }
+        }
         if (strip_all && (s->sh_type == SHT_SYMTAB || s->sh_type == SHT_REL ||
                           s->sh_type == SHT_RELA || s->sh_type == SHT_GROUP))
             s->keep = 0;
@@ -473,6 +586,10 @@ int main(int argc, char **argv) {
         if (!s->keep || s->sh_type == SHT_NOBITS || s->sh_size == 0) continue;
         if (i == e_shstrndx) {
             memcpy(out + s->new_off, new_shstr, new_shstr_len);
+            continue;
+        }
+        if (s->newdata) {
+            memcpy(out + s->new_off, s->newdata, (size_t)s->sh_size);
             continue;
         }
         if (s->sh_offset + s->sh_size > inlen) die("section data out of range");

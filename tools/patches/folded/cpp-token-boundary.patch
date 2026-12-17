@@ -1,0 +1,132 @@
+--- a/cpp.c
++++ b/cpp.c
+@@ -147,6 +147,48 @@
+     if (n != 0) sb_addn(sb, s, n);
+ }
+ 
++/* cproc-linux: text-based preprocessing must not let adjacent tokens
++ * from a macro expansion merge with surrounding tokens when cproc later
++ * re-lexes the expanded text (e.g. ABMON_1+tm or D(0xe) expanding to
++ * 0xe+16). Keep the tokens separate with a space when tokenizing the
++ * concatenation would differ. */
++static int
++cpp_tok_boundary(int a, int b)
++{
++    if (a == 0 || b == 0) return 0;
++    if (a == ' ' || a == '\t' || a == '\n' || a == '\r' ||
++        b == ' ' || b == '\t' || b == '\n' || b == '\r')
++        return 0;
++    if (isalnum((unsigned char)a) || a == '_') {
++        return isalnum((unsigned char)b) || b == '_' || b == '.' ||
++               b == '+' || b == '-' || b == '"' || b == '\'';
++    }
++    if (a == '.')
++        return b == '.' || isdigit((unsigned char)b);
++    if (strchr("+-*/%&|^<>=!#", a) != NULL)
++        return strchr("+-*/%&|^<>=!#/", b) != NULL;
++    return 0;
++}
++
++static void
++sb_add_boundary(struct sbuf *sb, const char *s, size_t n, const char *after)
++{
++    if (n == 0) return;
++    if (sb->len && cpp_tok_boundary((unsigned char)sb->data[sb->len - 1],
++                                    (unsigned char)s[0]))
++        sb_addc(sb, ' ');
++    sb_addn(sb, s, n);
++    if (after && *after &&
++        cpp_tok_boundary((unsigned char)s[n - 1], (unsigned char)*after))
++        sb_addc(sb, ' ');
++}
++
++static void
++sb_adds_boundary(struct sbuf *sb, const char *s, const char *after)
++{
++    sb_add_boundary(sb, s, strlen(s), after);
++}
++
+ static void sb_fill(struct sbuf *sb, char c, size_t n)
+ {
+     if (n == 0) return;
+@@ -790,7 +832,7 @@
+             }
+         }
+     }
+-    sb_adds(sb, ex);
++    sb_adds_boundary(sb, ex, p);
+     return 0;
+ }
+ 
+@@ -851,6 +893,7 @@
+     for (int k = 0; k < MAX_PARAMS; k++) cache[k] = NULL;
+     const char *p = m->body;
+     int in_dq = 0, in_sq = 0;
++    int paste_next = 0;
+     while (*p != '\0') {
+         if (!in_dq && !in_sq && p[0] == '#' && p[1] != '#') {
+             p++;
+@@ -882,6 +925,7 @@
+                 const char *idp = p;
+                 char nextid[128];
+                 read_cpp_ident(&idp, nextid, sizeof(nextid));
++                int consumed = 0;
+                 for (int k = 0; k < m->nparam; k++) {
+                     if (strcmp(m->params[k], nextid) == 0 && m->is_variadic && k == m->nparam - 1) {
+                         char *exsp = (k < nargs) ? expand_text(args[k]) : xstrdup_cpp("");
+@@ -897,9 +941,14 @@
+                                 sb.data[sb.len] = '\0';
+                             }
+                             p = idp;
++                            consumed = 1;
+                         }
+                     }
+                 }
++                if (!consumed)
++                    paste_next = 1;
++            } else {
++                paste_next = 1;
+             }
+             continue;
+         }
+@@ -952,26 +1001,35 @@
+                 /* Do not pre-expand if immediately before/after ## */
+                 const char *after = p;
+                 while (*after == ' ' || *after == '\t') after++;
+-                if (after[0] == '#' && after[1] == '#') {
+-                    sb_adds(&sb, args[matched]);
+-                } else {
++                int paste_after = after[0] == '#' && after[1] == '#';
++                const char *sub = args[matched];
++                if (!paste_after) {
+                     /* Expand each macro argument once and reuse the
+                      * result for every occurrence (so __COUNTER__ inside
+                      * an argument yields one consistent token). */
+                     if (cache[matched] == NULL)
+                         cache[matched] = expand_text(args[matched]);
+-                    sb_adds(&sb, cache[matched]);
++                    sub = cache[matched];
++                }
++                if (paste_next) {
++                    sb_adds(&sb, sub);
++                    paste_next = 0;
++                } else {
++                    sb_adds_boundary(&sb, sub, paste_after ? NULL : p);
+                 }
+             } else {
+                 sb_adds(&sb, id);
++                paste_next = 0;
+             }
+             continue;
+         }
+         {
+             const char *s = p;
+             while (!cpp_body_sp[(unsigned char)*p]) p++;
+-            if (p > s)
++            if (p > s) {
+                 sb_addn(&sb, s, (size_t)(p - s));
++                paste_next = 0;
++            }
+             if (*p == '\0')
+                 break;
+         }

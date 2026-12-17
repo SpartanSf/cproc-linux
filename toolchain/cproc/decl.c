@@ -718,6 +718,7 @@ declaratortypes(struct scope *s, struct list *result, char **name, int *align, s
 			t = mktype(TYPEFUNC, 0);
 			t->qual = QUALNONE;
 			t->u.func.isvararg = false;
+			t->u.func.noproto = false;
 			t->u.func.params = NULL;
 			t->u.func.nparam = 0;
 			paramend = &t->u.func.params;
@@ -748,6 +749,9 @@ declaratortypes(struct scope *s, struct list *result, char **name, int *align, s
 			if (t->u.func.nparam == 1 && !t->u.func.isvararg && d->type->kind == TYPEVOID && !d->name) {
 				t->u.func.params = NULL;
 				t->u.func.nparam = 0;
+			} else if (t->u.func.nparam == 0 && !t->u.func.isvararg && stdc11) {
+				/* Pre-C23 empty parameter list: no prototype. */
+				t->u.func.noproto = true;
 			}
 			listinsert(ptr->prev, &t->link);
 			allowedattr = 0;
@@ -1085,7 +1089,10 @@ structdecl(struct scope *s, struct structbuilder *b)
 	if ((a.kind & ATTRALIGNED) && a.align > basealign)
 		basealign = a.align;
 	if (tok.kind == TSEMICOLON) {
-		if ((base.type->kind != TYPESTRUCT && base.type->kind != TYPEUNION) || base.type->u.structunion.tag)
+		/* GNU/MS extension (-fms-extensions): an anonymous member may
+		 * name a tagged struct/union, e.g. "struct tag;".  It behaves
+		 * like an unnamed C11 anonymous member for member lookup. */
+		if (base.type->kind != TYPESTRUCT && base.type->kind != TYPEUNION)
 			error(&tok.loc, "struct declaration must declare at least one member");
 		next();
 		addmember(b, base, NULL, basealign, -1);
@@ -1391,6 +1398,23 @@ decl(struct scope *s, struct func *f)
 				d->hidden = true;
 			if (a.kind & ATTRUSED)
 				d->used = true;
+			/* cproc-linux: QBE has no declaration for an undefined
+			 * extern symbol, so weak/hidden attributes on an extern
+			 * declaration (e.g. musl's weak hidden _DYNAMIC) were lost
+			 * and the assembler emitted a strong undefined reference.
+			 * Emit the assembler weak/hidden directives directly. */
+			if (!f && d->weak && d->linkage == LINKEXTERN && !d->defined) {
+				const char *sym = d->asmname ? d->asmname : d->name;
+				size_t sl = strlen(sym), bl = sl + 32;
+				char *raw = xmalloc(bl);
+				int rn = 0;
+				rn += snprintf(raw + rn, bl - (size_t)rn, ".weak %s\n", sym);
+				if (d->hidden && rn > 0 && (size_t)rn < bl)
+					rn += snprintf(raw + rn, bl - (size_t)rn, ".hidden %s\n", sym);
+				if (rn > 0 && (size_t)rn < bl)
+					emitrawasm(raw, (size_t)rn);
+				free(raw);
+			}
 			if (a.alias) {
 				d->aliasname = a.alias;
 				if (!f)

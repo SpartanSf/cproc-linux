@@ -13,7 +13,6 @@ function w $h() {
 export
 function $f() {
 @start.5
-	%.7 =l alloc4 %.6
 	%.8 =l alloc8 8
 	%.12 =l alloc4 4
 @body.6
@@ -23,6 +22,7 @@ function $f() {
 	%.4 =w call extern $g()
 	%.5 =l extsw %.4
 	%.6 =l mul %.5, %.3
+	%.7 =l alloc4 %.6
 	%.9 =l mul 3, %.3
 	%.10 =l add %.7, %.9
 	%.11 =l add %.10, 8

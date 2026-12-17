@@ -4,13 +4,13 @@ function w $main() {
 @start.1
 	%.1 =l alloc4 4
 	%.2 =l alloc4 4
-	%.6 =l alloc8 8
 @body.2
 	storew 0, %.1
 	storew 2, %.2
 	%.3 =w loadw %.2
 	%.4 =l extsw %.3
 	%.5 =l mul %.4, 4
+	%.6 =l alloc8 8
 	storel 0, %.6
 	%.7 =w loadw %.1
 	%.8 =w add %.7, 0

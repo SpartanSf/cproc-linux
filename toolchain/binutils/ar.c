@@ -767,8 +767,12 @@ static int add_path(const char *path, int preserve_path, int op_r)
         return -1;
     }
     if (op_r) {
+        /* Replace only members from the same source path (or from a loaded
+         * archive, where no path is recorded).  GNU ar keeps same-basename
+         * members from different directories in one invocation; musl has
+         * e.g. src/malloc/free.o and src/malloc/mallocng/free.o. */
         struct member *ex = find_member(name);
-        if (ex != NULL) {
+        if (ex != NULL && (ex->path == NULL || strcmp(ex->path, path) == 0)) {
             free(ex->path);
             free(ex->data);
             ex->path = xstrdup(path);

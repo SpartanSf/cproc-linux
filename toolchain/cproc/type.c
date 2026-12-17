@@ -186,6 +186,8 @@ typecompatible(struct type *t1, struct type *t2)
 	case TYPEFUNC:
 		if (t1->u.func.isvararg != t2->u.func.isvararg)
 			return false;
+		if (t1->u.func.noproto || t2->u.func.noproto)
+			goto derived;
 		for (p1 = t1->u.func.params, p2 = t2->u.func.params; p1 && p2; p1 = p1->next, p2 = p2->next) {
 			if (!typecompatible(p1->type, p2->type))
 				return false;

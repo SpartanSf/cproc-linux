@@ -16,12 +16,12 @@ function w $g(w %.3, ...) {
 	%.4 =l alloc4 4
 	storew %.3, %.4
 	%.5 =l alloc8 24
-	%.9 =l alloc8 8
 	%.10 =l alloc4 4
 @body.4
 	%.6 =w loadw %.4
 	%.7 =l extsw %.6
 	%.8 =l mul %.7, 1
+	%.9 =l alloc8 8
 	storel 0, %.9
 	storew 1, %.10
 	vastart %.5
@@ -37,19 +37,15 @@ export
 function w $main() {
 @start.5
 	%.16 =l alloc4 4
-	%.20 =l alloc8 8
-	%.28 =l alloc8 8
 	%.33 =l alloc4 4
 	%.38 =l alloc4 4
-	%.49 =l alloc4 %.19
 	%.58 =l alloc8 8
-	%.71 =l alloc8 8
-	%.87 =l alloc8 8
 @body.6
 	storew 0, %.16
 	%.17 =w call extern $f()
 	%.18 =l extsw %.17
 	%.19 =l mul %.18, 4
+	%.20 =l alloc8 8
 	storel 0, %.20
 	%.21 =w loadw %.16
 	%.22 =w loadw extern $c
@@ -60,6 +56,7 @@ function w $main() {
 	%.26 =w add %.25, 1
 	storew %.26, extern $c
 	%.27 =l loadl %.20
+	%.28 =l alloc8 8
 	%.29 =w loadw %.16
 	%.30 =w loadw extern $c
 	%.31 =w cnew %.30, 2
@@ -84,6 +81,7 @@ function w $main() {
 	%.48 =w add %.47, 1
 	storew %.48, extern $c
 	storel extern $a, %.20
+	%.49 =l alloc4 %.19
 	%.50 =w loadw %.16
 	%.51 =w loadw extern $c
 	%.52 =w cnew %.51, 3
@@ -109,6 +107,7 @@ function w $main() {
 	%.69 =w cnew %.68, 4
 	%.70 =w add %.67, %.69
 	storew %.70, %.16
+	%.71 =l alloc8 8
 	%.72 =w loadw extern $c
 	%.73 =w add %.72, 1
 	storew %.73, extern $c
@@ -129,6 +128,7 @@ function w $main() {
 	%.85 =w add %.84, 1
 	storew %.85, extern $c
 	%.86 =l loadl %.20
+	%.87 =l alloc8 8
 	%.88 =w loadw %.16
 	%.89 =w loadw extern $c
 	%.90 =w cnew %.89, 6

@@ -416,6 +416,39 @@ eval(struct expr *expr)
 		break;
 	}
 	case EXPRBUILTIN: {
+		if (expr->u.builtin.kind == BUILTINSTRCMP) {
+			struct expr *a = expr->u.builtin.arg[0];
+			struct expr *b = expr->u.builtin.arg[1];
+			struct stringlit *sa = NULL, *sb = NULL;
+			if (a && a->kind == EXPRUNARY && a->op == TBAND &&
+			    a->base && a->base->kind == EXPRSTRING)
+				sa = &a->base->u.string;
+			else if (a && a->kind == EXPRSTRING)
+				sa = &a->u.string;
+			if (b && b->kind == EXPRUNARY && b->op == TBAND &&
+			    b->base && b->base->kind == EXPRSTRING)
+				sb = &b->base->u.string;
+			else if (b && b->kind == EXPRSTRING)
+				sb = &b->u.string;
+			if (sa && sb) {
+				const unsigned char *pa = sa->data;
+				const unsigned char *pb = sb->data;
+				size_t i = 0;
+				int cmp = 0;
+				for (;;) {
+					unsigned char ca = i < sa->size ? pa[i] : 0;
+					unsigned char cb = i < sb->size ? pb[i] : 0;
+					if (ca != cb) { cmp = ca < cb ? -1 : 1; break; }
+					if (!ca) break;
+					i++;
+				}
+				expr->kind = EXPRCONST;
+				expr->u.constant.i = cmp;
+				cast(expr);
+				break;
+			}
+			return expr;
+		}
 		switch (expr->u.builtin.kind) {
 		case BUILTINBSWAP16: case BUILTINBSWAP32: case BUILTINBSWAP64:
 		case BUILTINCLZ: case BUILTINCLZL: case BUILTINCLZLL:

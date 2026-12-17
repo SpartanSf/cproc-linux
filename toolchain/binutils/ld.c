@@ -2159,12 +2159,20 @@ static void layout_output_sections(uint64_t *cur_out) {
         if (sec->size == 0 && sec->matched == 0) {
             /* may still be kept if data/actions? size covers; else omit later */
         }
-        if (sec->type_info) sec->type = SHT_PROGBITS;
+        if (sec->type_info) {
+            sec->type = SHT_PROGBITS;
+            /* (INFO) output sections (e.g. 7.4 .modinfo) are not part of
+               the loaded kernel image and must not join a PT_LOAD. */
+            sec->flags &= ~SHF_ALLOC;
+            sec->nphdr = 0;
+        }
         if (sec->type_noload) sec->type = SHT_NOBITS;
         if (pre_al > sec->align) sec->align = pre_al;
         if (sec->align == 0 || sec->align < 1) sec->align = 1;
         /* resolve phdr assignments or inherit */
-        if (sec->nphdr_names > 0) resolve_phdr_names(sec);
+        if (sec->type_info) {
+            sec->nphdr = 0;
+        } else if (sec->nphdr_names > 0) resolve_phdr_names(sec);
         else if (last_sec && last_sec->nphdr > 0) {
             sec->nphdr = last_sec->nphdr;
             for (int k = 0; k < sec->nphdr; k++) sec->phdr_idx[k] = last_sec->phdr_idx[k];
@@ -3239,6 +3247,7 @@ static int write_output_file(void) {
                 int found = 0;
                 for (int i = 0; i < ncontent_list; i++) {
                     OutSec *s = content_list[i];
+                    if (!(s->flags & SHF_ALLOC)) continue;
                     if (!sec_assigned_to_phdr(s, pi)) continue;
                     found = 1;
                     if (s->type != SHT_NOBITS) {

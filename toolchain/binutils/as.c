@@ -857,6 +857,9 @@ static int parse_expr_term(const char **pp, struct expr_val *ev)
         }
         char *endp = NULL;
         uint64_t uv = (uint64_t)strtoull(p, &endp, 0);
+        /* C integer suffixes (U, UL, ULL, L...) in kernel immediates */
+        while (*endp == 'u' || *endp == 'U' || *endp == 'l' || *endp == 'L')
+            endp++;
         ev->num = sign * (int64_t)uv;
         *pp = endp;
         return 1;
@@ -1143,6 +1146,10 @@ static int ce_parse_primary(const char **pp, struct ce_value *v)
         char *end = NULL;
         unsigned long long u = strtoull(p, &end, 0);
         if (end == p) return 0;
+        /* C integer suffixes (U, UL, ULL, L...) appear in assembly
+         * immediates expanded from kernel headers (e.g. 0x0700a169U). */
+        while (*end == 'u' || *end == 'U' || *end == 'l' || *end == 'L')
+            end++;
         ce_num(v, (int64_t)u);
         *pp = end;
         return 1;
@@ -2762,6 +2769,14 @@ static int try_short_branch(const struct expr_val *ev, int *disp_out,
 {
     size_t site = branch_site_cur++;
     branch_site_ensure(site);
+    /* Keep all branches long (rel32).  The pass-2 shrink heuristic could
+     * leave a short branch with an out-of-range displacement when later
+     * shrink decisions move the target (observed in 7.4 synaptics.o). */
+    (void)ev; (void)disp_out; (void)long_short_delta;
+    branch_sites[site].was_short = 0;
+    branch_sites[site].prev_off = (uint64_t)secs[cur_sec].len;
+    branch_sites[site].prev_sec = cur_sec;
+    return 0;
     int64_t P_cur = (int64_t)secs[cur_sec].len;
     if (cur_pass != 2) {
         /* Pass 1 defines the initial all-long layout. */
@@ -3127,9 +3142,11 @@ static int setcc_code(const char *mn)
 static int cmovcc_code(const char *mn, char *out_suf)
 {
     static const struct { const char *suf; int cc; } tab[] = {
-        {"o",0},{"no",1},{"b",2},{"ae",3},{"z",4},{"nz",5},{"be",6},
-        {"a",7},{"s",8},{"ns",9},{"p",10},{"np",11},{"l",12},{"ge",13},
-        {"le",14},{"g",15},{NULL,0}
+        {"o",0},{"no",1},{"b",2},{"c",2},{"nae",2},{"ae",3},{"nb",3},
+        {"nc",3},{"z",4},{"e",4},{"nz",5},{"ne",5},{"be",6},{"na",6},
+        {"a",7},{"nbe",7},{"s",8},{"ns",9},{"p",10},{"np",11},
+        {"pe",10},{"po",11},{"l",12},{"nge",12},{"ge",13},{"nl",13},
+        {"le",14},{"ng",14},{"g",15},{"nle",15},{NULL,0}
     };
     if (strncmp(mn, "cmov", 4) != 0) return -1;
     const char *suf = mn + 4;
@@ -5481,7 +5498,11 @@ static int is_st_reg(const struct operand *o)
 
 static void x87_mem_prefix(const struct operand *m, int rexw)
 {
+    static const uint8_t seg_prefix[6] = { 0x26U, 0x2EU, 0x36U,
+                                           0x3EU, 0x64U, 0x65U };
     if (m->kind != OP_MEM) die_line("x87 instruction requires memory operand");
+    if (m->special == 1)
+        emit_byte(seg_prefix[m->special_num & 7]);
     if (mem_needs_addr_prefix(m)) emit_byte(0x67U);
     int x = m->has_index ? m->index_reg : 0;
     int b = (m->has_base && !m->is_rip) ? m->base_reg : 0;
@@ -5646,6 +5667,17 @@ static int handle_x87(const char *mn, const struct operand *op, int nop)
             emit_modrm_op(6, &op[0], 0);
             return 1;
         }
+        if (strncmp(mn, "xsavec", 6) == 0 || strncmp(mn, "xsaves", 6) == 0 ||
+            strncmp(mn, "xrstors", 7) == 0) {
+            int ext, w;
+            if (strncmp(mn, "xsavec", 6) == 0) { ext = 4; w = mn[6] != '\0'; }
+            else if (strncmp(mn, "xsaves", 6) == 0) { ext = 5; w = mn[6] != '\0'; }
+            else { ext = 3; w = mn[7] != '\0'; }
+            x87_mem_prefix(&op[0], w);
+            emit_byte(0x0FU); emit_byte(0xC7U);
+            emit_modrm_op((uint8_t)ext, &op[0], 0);
+            return 1;
+        }
     }
 
     /* fstsw / fnstsw %ax */
@@ -5789,6 +5821,32 @@ static int handle_misc_x86(const char *mn, const struct operand *op, int nop)
             }
         }
     }
+    /* tzcnt / lzcnt: F3 [66] [REX.W] 0F BC/BD /r */
+    if ((strncmp(mn, "tzcnt", 5) == 0 || strncmp(mn, "lzcnt", 5) == 0) &&
+        nop == 2 && op[1].kind == OP_REG && !op[1].is_xmm &&
+        !op[1].special && op[0].kind != OP_IMM) {
+        char sfx = mn[5];
+        if (sfx == '\0' || sfx == 'w' || sfx == 'l' || sfx == 'q') {
+            enum reg_sz sz = infer_sz(sfx, &op[1], NULL);
+            if (sz != RSZ_8) {
+                emit_opsize_prefix(sz);
+                emit_byte(0xF3U);
+                if (mem_needs_addr_prefix(&op[0])) emit_byte(0x67U);
+                if (x86_mode() == 64) {
+                    int x = (op[0].kind == OP_MEM && op[0].has_index)
+                                ? op[0].index_reg : 0;
+                    int b = (op[0].kind == OP_REG) ? op[0].reg :
+                            (op[0].kind == OP_MEM && op[0].has_base &&
+                             !op[0].is_rip) ? op[0].base_reg : 0;
+                    emit_rex_if_needed(sz == RSZ_64, op[1].reg, x, b, 0);
+                }
+                emit_byte(0x0FU);
+                emit_byte(mn[1] == 'z' ? 0xBCU : 0xBDU);
+                emit_modrm_op((uint8_t)op[1].reg, &op[0], 0);
+                return 1;
+            }
+        }
+    }
     /* popcnt: F3 [66] [REX.W] 0F B8 /r */
     if (strncmp(mn, "popcnt", 6) == 0 && nop == 2 &&
         op[1].kind == OP_REG && !op[1].is_xmm && !op[1].special) {
@@ -5865,6 +5923,12 @@ static int handle_misc_x86(const char *mn, const struct operand *op, int nop)
     if (strcmp(mn, "mwait") == 0 && nop == 0) {
         emit_byte(0x0FU); emit_byte(0x01U); emit_byte(0xC9U); return 1;
     }
+    if (strcmp(mn, "monitorx") == 0 && nop == 0) {
+        emit_byte(0x0FU); emit_byte(0x01U); emit_byte(0xFAU); return 1;
+    }
+    if (strcmp(mn, "mwaitx") == 0 && nop == 0) {
+        emit_byte(0x0FU); emit_byte(0x01U); emit_byte(0xFBU); return 1;
+    }
     /* clflush/clflushopt/clwb and prefetchw */
     if ((strcmp(mn, "clflush") == 0 || strcmp(mn, "clflushopt") == 0 ||
          strcmp(mn, "clwb") == 0) && nop == 1 && op[0].kind == OP_MEM) {
@@ -5922,6 +5986,13 @@ static void assemble_insn(const char *mn_raw, char *rest)
         return;
     }
     if (strcmp(mn, "ud2") == 0 && nop == 0) { emit_byte(0x0FU); emit_byte(0x0BU); return; }
+    if (strcmp(mn, "ud1") == 0 && nop == 2 && op[1].kind == OP_REG) {
+        enum reg_sz sz = infer_sz('\0', &op[1], NULL);
+        emit_prefix_and_rex(sz, op[1].reg, &op[0], 0);
+        emit_byte(0x0FU); emit_byte(0xB9U);
+        emit_modrm_op((uint8_t)op[1].reg, &op[0], 0);
+        return;
+    }
     if (strcmp(mn, "nop") == 0) { emit_byte(0x90U); return; }
     if (strcmp(mn, "cld") == 0) { emit_byte(0xFCU); return; }
     if (strcmp(mn, "std") == 0) { emit_byte(0xFDU); return; }
@@ -6173,6 +6244,13 @@ static void assemble_insn(const char *mn_raw, char *rest)
     }
     if (strcmp(mn, "rdtscp") == 0 && nop == 0) {
         emit_byte(0x0FU); emit_byte(0x01U); emit_byte(0xF9U); return;
+    }
+    if (strcmp(mn, "rdpid") == 0 && nop == 1 && op[0].kind == OP_REG &&
+        !op[0].is_xmm && !op[0].special) {
+        emit_byte(0xF3U);
+        emit_byte(0x0FU); emit_byte(0xC7U);
+        emit_modrm_op(7, &op[0], 0);
+        return;
     }
     {
         static const struct { const char *n; uint8_t opc; uint8_t ext; } cx[] = {
@@ -6958,16 +7036,12 @@ static void process_source(char *src)
         char *nl = strchr(line, '\n');
         if (nl != NULL) *nl++ = '\0';
 
-        /* 4096 (was 1024): QBE emits .ascii data lines over 1024 chars
-         * for long string literals (1206 in qbe/i386/emit.c, 1222 in
-         * cproc/token.c at the host-IL gate corpus max). */
-        char linebuf[4096];
-        if (strlen(line) >= sizeof(linebuf)) {
-            fprintf(stderr, "as: source line too long (max %u chars)\n",
-                    (unsigned)(sizeof(linebuf) - 1U));
-            exit(1);
-        }
-        snprintf(linebuf, sizeof(linebuf), "%s", line);
+        /* QBE data directives can emit very long lines (e.g. musl
+         * iconv tables are >13KB), so size the working line buffer
+         * dynamically instead of a fixed cap. */
+        size_t lbcap = strlen(line) + 1U;
+        char *linebuf = (char *)xmalloc(lbcap);
+        memcpy(linebuf, line, lbcap);
         strip_comment(linebuf);
 
         char *p = skip_ws(linebuf);
@@ -7118,23 +7192,39 @@ static void process_source(char *src)
             if (*p != '\0') *p++ = '\0';
             char *rest = skip_ws(p);
 
+            /* Strip one or more legacy instruction prefixes (rep*, lock,
+             * segment overrides) before dispatching the instruction. */
+            for (;;) {
+                int pfx = -1;
+                /* A semicolon-separated prefix ("lock; cmpxchg") still
+                 * applies to the following statement, which is handled
+                 * on the next loop iteration after we emit the prefix. */
+                int has_next = *rest != '\0' || semi != NULL;
+                if ((strcmp(tok, "rep") == 0 || strcmp(tok, "repe") == 0 ||
+                     strcmp(tok, "repz") == 0) && has_next)
+                    pfx = 0xF3;
+                else if ((strcmp(tok, "repne") == 0 ||
+                          strcmp(tok, "repnz") == 0) && has_next)
+                    pfx = 0xF2;
+                else if (strcmp(tok, "lock") == 0 && has_next)
+                    pfx = 0xF0;
+                else if (strcmp(tok, "es") == 0 && has_next) pfx = 0x26;
+                else if (strcmp(tok, "cs") == 0 && has_next) pfx = 0x2E;
+                else if (strcmp(tok, "ss") == 0 && has_next) pfx = 0x36;
+                else if (strcmp(tok, "ds") == 0 && has_next) pfx = 0x3E;
+                else if (strcmp(tok, "fs") == 0 && has_next) pfx = 0x64;
+                else if (strcmp(tok, "gs") == 0 && has_next) pfx = 0x65;
+                if (pfx < 0)
+                    break;
+                emit_byte((uint8_t)pfx);
+                char *sub = rest;
+                tok = sub;
+                while (*sub != '\0' && *sub != ' ' && *sub != '\t') sub++;
+                if (*sub != '\0') *sub++ = '\0';
+                rest = skip_ws(sub);
+            }
             if (tok[0] == '.') {
                 handle_directive(tok, rest);
-            } else if ((strcmp(tok, "rep") == 0 || strcmp(tok, "repe") == 0 ||
-                        strcmp(tok, "repz") == 0 || strcmp(tok, "repne") == 0 ||
-                        strcmp(tok, "repnz") == 0) && *rest != '\0') {
-                emit_byte((strcmp(tok, "repne") == 0 || strcmp(tok, "repnz") == 0)
-                          ? 0xF2U : 0xF3U);
-                char *sub = rest;
-                while (*sub != '\0' && *sub != ' ' && *sub != '\t') sub++;
-                if (*sub != '\0') *sub++ = '\0';
-                assemble_insn(rest, skip_ws(sub));
-            } else if (strcmp(tok, "lock") == 0 && *rest != '\0') {
-                emit_byte(0xF0U);
-                char *sub = rest;
-                while (*sub != '\0' && *sub != ' ' && *sub != '\t') sub++;
-                if (*sub != '\0') *sub++ = '\0';
-                assemble_insn(rest, skip_ws(sub));
             } else if (tok[0] != '\0') {
                 assemble_insn(tok, rest);
             }
@@ -7145,6 +7235,7 @@ static void process_source(char *src)
                 break;
             }
         }
+        free(linebuf);
         line = nl;
     }
 }
@@ -7800,6 +7891,7 @@ static char *pp_read_file(const char *path)
 static void pp_process_text(const char *text, const char *dir,
                             struct pp_ctx *ctx,
                             char **out, size_t *olen, size_t *ocap);
+static char *cv_split_semicolons(const char *src);
 
 static void pp_emit_expanded_line(const char *line, const char *dir,
                                   struct pp_ctx *ctx,
@@ -8308,9 +8400,11 @@ static void pp_process_text(const char *text, const char *dir,
                     memcpy(bline, bp, bl);
                     bline[bl] = '\0';
                     char *sub = pp_macro_subst_line(bline, m, vals, m->nparams, uid);
-                    char *wrapped = (char *)xmalloc(strlen(sub) + 2U);
-                    strcpy(wrapped, sub);
-                    strcat(wrapped, "\n");
+                    /* Split semicolon-separated statements produced by
+                     * parameter substitution so nested macro invocations
+                     * (e.g. ANNOTATE inside ALTERNATIVE_2 expansions) are
+                     * recognized and expanded. */
+                    char *wrapped = cv_split_semicolons(sub);
                     ctx->macro_depth++;
                     pp_process_text(wrapped, dir, ctx, out, olen, ocap);
                     ctx->macro_depth--;
@@ -8409,11 +8503,32 @@ static int cv_is_dir(const char *s, const char *name)
     return s[l] == '\0' || s[l] == ' ' || s[l] == '\t';
 }
 
+static int
+cv_is_standalone_prefix(const char *src, size_t start, size_t end)
+{
+    while (start < end && (src[start] == ' ' || src[start] == '\t'))
+        start++;
+    while (end > start && (src[end - 1] == ' ' || src[end - 1] == '\t'))
+        end--;
+    size_t n = end - start;
+    if (n == 0 || n > 8) return 0;
+    char b[9];
+    memcpy(b, src + start, n);
+    b[n] = '\0';
+    return strcmp(b, "rep") == 0 || strcmp(b, "repe") == 0 ||
+           strcmp(b, "repz") == 0 || strcmp(b, "repne") == 0 ||
+           strcmp(b, "repnz") == 0 || strcmp(b, "lock") == 0 ||
+           strcmp(b, "es") == 0 || strcmp(b, "cs") == 0 ||
+           strcmp(b, "ss") == 0 || strcmp(b, "ds") == 0 ||
+           strcmp(b, "fs") == 0 || strcmp(b, "gs") == 0;
+}
+
 static char *cv_split_semicolons(const char *src)
 {
     size_t len = strlen(src);
     char *out = (char *)xmalloc(len * 2U + 2U);
     size_t o = 0;
+    size_t line_start = 0;
     int in_dq = 0, in_sq = 0, in_hash = 0, in_sl = 0;
     for (size_t i = 0; i < len; i++) {
         char c = src[i];
@@ -8443,7 +8558,17 @@ static char *cv_split_semicolons(const char *src)
         if (c == '\'') { in_sq = 1; out[o++] = c; continue; }
         if (c == '#') { in_hash = 1; out[o++] = c; continue; }
         if (c == '/' && i + 1U < len && src[i+1] == '/') { in_sl = 1; out[o++] = c; out[o++] = src[++i]; continue; }
-        if (c == ';') { out[o++] = '\n'; continue; }
+        if (c == '\n') { out[o++] = c; line_start = i + 1U; continue; }
+        if (c == ';') {
+            /* Keep a standalone legacy prefix attached to the statement
+             * after the semicolon ("lock ; cmpxchg"); process_source
+             * strips/emits the prefix and continues at the next stmt. */
+            if (!cv_is_standalone_prefix(src, line_start, i)) {
+                out[o++] = '\n';
+                line_start = i + 1U;
+                continue;
+            }
+        }
         out[o++] = c;
     }
     out[o] = '\0';

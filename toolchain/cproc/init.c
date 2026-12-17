@@ -329,6 +329,18 @@ parseinit(struct scope *s, struct type *t)
 		}
 		if (consume(TLBRACE)) {
 			if (consume(TRBRACE)){
+				if (p.cur && p.cur == p.sub) {
+					/* An empty inner initializer `{}` for the
+					 * first element of an array, e.g.
+					 * `struct S a[] = { {} };`, must still
+					 * focus on that element so the array gets
+					 * its one element's size. */
+					if (p.cur->type->prop & PROPSCALAR)
+						error(&tok.loc, "nested braces around scalar initializer");
+					assert(p.cur->type->kind == TYPEARRAY);
+					focus(&p);
+					goto next;
+				}
 				if (p.nranges) {
 					finish_ranges(p.ranges, p.nranges);
 					p.nranges = 0;
