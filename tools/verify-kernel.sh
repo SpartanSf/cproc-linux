@@ -86,12 +86,13 @@ cp "$ROOT/configs/boot-cproc.config" "$KDIR/.config"
 #   * asm "i" operands that are function parameters cannot be folded without
 #     inlining (cpufeature.h static_cpu_has, asm.h rip_rel_ptr,
 #     nospec-branch.h alternative_msr_write);
-#   * unused static inline bodies that reference extern symbols and code that
-#     GCC proves unreachable after inlining/data-flow (fpu/regset.c,
-#     include/linux/seqlock.h).
-# The cproc frontend now folds asm immediates from constant-initialised
-# locals (arch/x86/include/asm/bug.h) and QBE elides dead call arguments
-# (vmlinux.lds.S section symbols), so those kernel hunks are gone.
+# Retired by the toolchain, no longer patched here:
+#   * asm "i" operands folded from constant-initialised locals
+#     (arch/x86/include/asm/bug.h) - the cproc frontend folds them;
+#   * dead call arguments (vmlinux.lds.S section symbols) - QBE elides them;
+#   * post-inline dead code - QBE folds constants through slots/copies/phis,
+#     prunes the dead blocks and inlines single-call-site helpers, so
+#     fpu/regset.c and include/linux/seqlock.h need no hunk.
 patch -p1 -d "$KDIR" < "$ROOT/tools/patches/kernel-6.12-cproc.patch"
 
 # --- 3. GCC-free kernel build --------------------------------------------

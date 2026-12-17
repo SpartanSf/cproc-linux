@@ -16,8 +16,15 @@ extern int qbe_code16;
  */
 
 enum {
-	INLINE_MAX_INS = 100,
-	INLINE_MAX_BLK = 18,
+	INLINE_MAX_INS = 400,
+	INLINE_MAX_BLK = 80,
+	/* a function with a single call site in the input unit is not
+	 * duplicated by inlining, so it is worth inlining even when it is
+	 * large; this is the classic "called once" heuristic and is what
+	 * makes constant arguments of local helpers visible to the
+	 * optimizer. */
+	INLINE_ONE_INS = 400,
+	INLINE_ONE_BLK = 80,
 	INLINE_MAX_EXTRA = 8192,
 	INLINE_MULTI_INS = 80,
 	INLINE_MULTI_BLK = 16,
@@ -122,10 +129,60 @@ presimpl(Fn *fn)
 			}
 	}
 	for (bi = 0; bi < nblk; bi++) {
+		Ref *slotval;
+		uint *slottouch, nslottouch;
+		uint k2;
+
+		/* Forward a constant stored into a local slot to the loads
+		 * in the same block (cproc emits alloc/store/load for
+		 * parameter copies and for loop variables).  Only slots that
+		 * are direct alloc results are tracked, and the map is
+		 * dropped at any call, which may write through an escaping
+		 * pointer. */
+		slotval = emalloc(fn->ntmp * sizeof slotval[0]);
+		slottouch = emalloc(fn->ntmp * sizeof slottouch[0]);
+		for (t = 0; t < (uint)fn->ntmp; t++)
+			slotval[t] = R;
+		nslottouch = 0;
 		b = fn->rpo[bi];
 		for (i = b->ins; i < &b->ins[b->nins]; i++) {
 			Ref v;
 			int has;
+
+			if (isalloc(i->op) && rtype(i->to) == RTmp &&
+			    i->to.val >= Tmp0 && i->to.val < (uint)fn->ntmp) {
+				slotval[i->to.val] = R;
+				slottouch[nslottouch++] = i->to.val;
+				continue;
+			}
+			if (isstore(i->op) && rtype(i->arg[1]) == RTmp &&
+			    i->arg[1].val >= Tmp0 &&
+			    i->arg[1].val < (uint)fn->ntmp &&
+			    defblk[i->arg[1].val] == b) {
+				v = R;
+				if (rtype(i->arg[0]) == RCon)
+					v = i->arg[0];
+				else if (rtype(i->arg[0]) == RTmp &&
+				         i->arg[0].val >= Tmp0 &&
+				         i->arg[0].val < (uint)fn->ntmp &&
+				         ndef[i->arg[0].val] == 1)
+					v = cval[i->arg[0].val];
+				slotval[i->arg[1].val] = v;
+				continue;
+			}
+			if (isload(i->op) && rtype(i->arg[0]) == RTmp &&
+			    i->arg[0].val >= Tmp0 &&
+			    i->arg[0].val < (uint)fn->ntmp &&
+			    defblk[i->arg[0].val] == b)
+				cval[i->to.val] = slotval[i->arg[0].val];
+			else if (rtype(i->to) == RTmp && i->to.val >= Tmp0 &&
+			         i->to.val < (uint)fn->ntmp)
+				cval[i->to.val] = R;
+
+			if (i->op == Ocall || i->op == Obarrier || i->vol)
+				for (k2 = 0; k2 < nslottouch; k2++)
+					slotval[slottouch[k2]] = R;
+
 			if (rtype(i->to) != RTmp || i->to.val < Tmp0 ||
 			    i->to.val >= (uint)fn->ntmp)
 				continue;
@@ -147,9 +204,16 @@ presimpl(Fn *fn)
 			           dom(defblk[i->arg[0].val], b)) {
 				v = cval[i->arg[0].val];
 				has = !req(v, R);
+			} else if (req(cval[t], R))
+				has = 0;
+			else {
+				v = cval[t];
+				has = 1;
 			}
 			cval[t] = has ? v : R;
 		}
+		free(slotval);
+		free(slottouch);
 		/* Fold constant conditional jumps. */
 		if (b->jmp.type == Jjnz && b->s1 && b->s2) {
 			Ref r = b->jmp.arg;
@@ -1030,7 +1094,7 @@ inl_allowed(struct cand *c)
 	if (qbe_code16)
 		return !(c->ncall > 1 && c->cost > 8);
 	if (c->ncall <= 1)
-		return c->nin <= INLINE_MAX_INS && c->nblk <= INLINE_MAX_BLK;
+		return c->nin <= INLINE_ONE_INS && c->nblk <= INLINE_ONE_BLK;
 	if (c->nin > INLINE_MULTI_INS || c->nblk > INLINE_MULTI_BLK)
 		return 0;
 	switch (c->inlattr) {

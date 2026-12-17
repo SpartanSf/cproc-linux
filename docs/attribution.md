@@ -141,7 +141,7 @@ for its licensing terms before redistributing those files independently.
 - **Version used:** 1.37.0 (downloaded separately, not bundled)
 - **Source:** <https://busybox.net/> (fetched by `tools/build-busybox.sh`)
 - **License:** GPL-2.0; see the `LICENSE` file in the BusyBox source tree.
-- **Changes:** none as of 0.3.2; BusyBox builds from unmodified upstream
+- **Changes:** none as of 0.3.3; BusyBox builds from unmodified upstream
   sources after `_Pragma` support was added to cproc/cpp. The BusyBox
   binary is GPL-2.0; its source is the upstream 1.37.0 release.
 

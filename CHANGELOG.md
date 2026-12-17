@@ -3,6 +3,55 @@
 All notable changes to Cproc-Linux are recorded here. The project version
 is tracked in `VERSION`.
 
+## 0.3.3 — 2026-12-17
+
+QBE optimisation work retires the dead-branch/dead-call kernel workarounds:
+both kernel compatibility patches drop from 6 files to 4, and 7.4-rc7
+warnings fall from 1,655 to 1,582 lines.
+
+### QBE optimiser
+
+- **Integer identity folding** (`fold.c`): `x&0`, `x|0`, `x&-1`, `x*1`,
+  `x-0`, shifts by 0, `/1`, `%1`, etc. These are the shapes cproc emits
+  from kernel `IS_ENABLED() || ...` expressions.
+- **Branch folding through copies and phis** (`gvn.c`): resolve branch
+  conditions through copy chains and single-valued phis, fold the branch,
+  prune the CFG, and repeat until stable. This exposes the next branch as
+  phis become single-valued.
+- **Larger single-call-site inlining budget** (`inline.c`): the classic
+  "called once" structural cap now applies to `__fpu_restore_sig`-sized
+  functions (158 instructions / 35 blocks) without duplicating code, so
+  unreferenced inline bodies and their calls disappear.
+- **Constant local forwarding** (`inline.c`): a constant stored into a
+  local `alloc` slot is forwarded to later loads in the same block
+  (invalidated at calls), letting the inliner see `ia32_fxstate == 0`.
+- Fixed a latent GVN/CFG bug where CSE across sibling blocks produced a
+  use not dominated by any definition; the fold/prune loop keeps the
+  pruned CFG consistent.
+
+### Patch reduction
+
+- Linux 6.12.122: kernel patch **6 → 4 files** (retired
+  `arch/x86/kernel/fpu/regset.c` and `include/linux/seqlock.h`).
+- Linux 7.4-rc7: kernel patch **6 → 4 files** (same two hunks).
+- Remaining: `include/linux/types.h` (`u128`/`__int128`) and the
+  `cpufeature.h` / `asm.h` / `nospec-branch.h` asm immediates that are
+  `__always_inline` parameters. The latter needs deferred second-pass
+  function emission; a prototype and the precise findings are in
+  `toolchain/cproc/doc/inline.md`.
+
+### Tests and verification
+
+- Self-tests: **109 passed, 0 failed** (new `dead_branch_fold`,
+  `inline_once`).
+- cproc golden: **201/201**.
+- 6.12.122: 681 cproc compiles, 0 fallback, 28 s, boot OK, `bzImage`
+  1,299,456 bytes.
+- 7.4-rc7: 0 fallback, 37 s, boot OK, `bzImage` 1,532,928 bytes,
+  1,571 objtool + 11 modpost + 0 compiler warnings.
+- musl, BusyBox, and full system boot remain green.
+- `VERSION` and tool strings bumped to `0.3.3`.
+
 ## 0.3.2 — 2026-12-17
 
 The replacement assembler learns the x86 SIMD instructions the kernel uses,

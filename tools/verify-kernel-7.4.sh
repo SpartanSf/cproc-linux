@@ -139,9 +139,11 @@ tar -xzf "$TARBALL" -C "$ROOT/build/src"
 #     section symbols and objtool needs no .Lloc_* workaround;
 #   * the replacement assembler encodes the x86 SIMD crypto primitives, so
 #     lib/crypto/{sha256.c,blake2s.c,Makefile} use their SHA-256/BLAKE2s asm.
-# What remains: no __int128 (types.h) and no inlining, so asm immediates from
-# parameters and post-inline dead code stay (cpufeature.h, asm.h,
-# nospec-branch.h, seqlock.h, fpu/regset.c).
+# What remains: no __int128 (types.h) and asm "i" operands taken from function
+# parameters, which needs call-site constant propagation into the body
+# (cpufeature.h, asm.h, nospec-branch.h; see toolchain/cproc/doc/inline.md).
+# Post-inline dead code is handled by QBE now, so seqlock.h and
+# fpu/regset.c no longer need a hunk.
 cp "$ROOT/tools/patches/kernel-7.4-cproc.patch" "$WORK/patches/kernel-7.4-cproc.patch"
 patch -p1 -d "$KDIR" < "$WORK/patches/kernel-7.4-cproc.patch"
 

@@ -4,7 +4,7 @@
 
 **Cproc-Linux** (one hyphenated word, capital `C` and `L`; lowercase
 `-linux` in machine identifiers such as the version string
-`cproc-linux 0.3.2 (x86_64-linux-gnu) [cproc + QBE]`).
+`cproc-linux 0.3.3 (x86_64-linux-gnu) [cproc + QBE]`).
 
 - Use **Cproc-Linux** for the project and release name, documentation,
   and the wordmark.

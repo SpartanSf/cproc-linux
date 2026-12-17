@@ -243,6 +243,87 @@ opfold(int op, int cls, Con *cl, Con *cr, Fn *fn)
 	return r;
 }
 
+/* cproc-linux: integer identities with one constant operand.
+ *
+ * These are the reductions a C compiler normally performs on values that
+ * are provably constant after inlining and propagation, e.g. `x &= 0`
+ * where the mask is built from IS_ENABLED(), or `x | 0` / `x & -1` from
+ * macro expansions.  Reducing them to a constant or to a copy of the
+ * other operand exposes the constant to the branch folder, which then
+ * makes the guarded code unreachable. */
+static Ref
+idref(Fn *fn, Ins *i)
+{
+	Con *c;
+	Ref o;
+	int w, n, mask;
+
+	if (KBASE(i->cls) != 0)
+		return R;
+	w = KWIDE(i->cls) != 0;
+	mask = w ? 63 : 31;
+	for (n = 0; n < 2; n++) {
+		if (rtype(i->arg[n]) != RCon)
+			continue;
+		c = &fn->con[i->arg[n].val];
+		if (c->type != CBits)
+			continue;
+		o = i->arg[1-n];
+		if (req(o, R))
+			continue;
+		switch (i->op) {
+		case Oand:
+			if (iscon(c, w, 0))
+				return getcon(0, fn);
+			if (iscon(c, w, -1))
+				return o;
+			break;
+		case Oor:
+			if (iscon(c, w, 0))
+				return o;
+			if (iscon(c, w, -1))
+				return getcon(w ? -1 : (int64_t)0xffffffff, fn);
+			break;
+		case Oxor:
+			if (iscon(c, w, 0))
+				return o;
+			break;
+		case Omul:
+			if (iscon(c, w, 0))
+				return getcon(0, fn);
+			if (iscon(c, w, 1))
+				return o;
+			break;
+		case Oadd:
+			if (iscon(c, w, 0))
+				return o;
+			break;
+		case Osub:
+			if (n == 1 && iscon(c, w, 0))
+				return i->arg[0];
+			break;
+		case Oshl:
+		case Oshr:
+		case Osar:
+			if (n == 1 && ((uint64_t)c->bits.i & mask) == 0)
+				return i->arg[0];
+			break;
+		case Odiv:
+		case Oudiv:
+			/* dividing by one never traps and returns the operand */
+			if (n == 1 && iscon(c, w, 1))
+				return i->arg[0];
+			break;
+		case Orem:
+		case Ourem:
+			if (n == 1 && iscon(c, w, 1))
+				return getcon(0, fn);
+			break;
+		}
+	}
+	return R;
+}
+
 /* used by GVN */
 Ref
 foldref(Fn *fn, Ins *i)
@@ -256,6 +337,9 @@ foldref(Fn *fn, Ins *i)
 	if (rtype(i->to) != RTmp)
 		return R;
 	if (optab[i->op].canfold) {
+		rr = idref(fn, i);
+		if (!req(rr, R))
+			return rr;
 		if (rtype(i->arg[0]) != RCon)
 			return R;
 		cl = &fn->con[i->arg[0].val];

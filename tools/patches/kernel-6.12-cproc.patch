@@ -1,9 +1,19 @@
 Kernel-side compatibility hunks still required to build Linux 6.12.122 with
 the Cproc-Linux cproc/QBE toolchain.  Applied by tools/verify-kernel.sh.
 
+Retired by the shared toolchain (no longer patched here):
+  * asm "i" operands folded from constant-initialised locals (bug.h);
+  * QBE dead-argument elision (vmlinux.lds.S section symbols);
+  * post-inline dead-branch elimination and single-call-site inlining, so
+    fpu/regset.c and include/linux/seqlock.h need no __cproc__ workaround.
+
+What remains is the missing __int128 (types.h, see
+toolchain/cproc/doc/int128.md) and asm "i" operands taken from function
+parameters, which needs call-site constant propagation into a function body
+(cpufeature.h, asm.h, nospec-branch.h).
+
 Per-hunk classification and the reason each one is still here are in
-tools/patches/kernel-hunks-audit.md; the __int128 plan is in
-toolchain/cproc/doc/int128.md.
+tools/patches/kernel-hunks-audit.md.
 
 --- a/include/linux/types.h
 +++ b/include/linux/types.h
@@ -88,28 +98,3 @@ toolchain/cproc/doc/int128.md.
  
  extern u64 x86_pred_cmd;
  
---- a/arch/x86/kernel/fpu/regset.c
-+++ b/arch/x86/kernel/fpu/regset.c
-@@ -256,7 +256,7 @@
- }
- #endif /* CONFIG_X86_USER_SHADOW_STACK */
- 
--#if defined CONFIG_X86_32 || defined CONFIG_IA32_EMULATION
-+#if defined CONFIG_X86_32 || defined CONFIG_IA32_EMULATION || defined __cproc__
- 
- /*
-  * FPU tag word conversions.
---- a/include/linux/seqlock.h
-+++ b/include/linux/seqlock.h
-@@ -1209,7 +1209,11 @@
- 		spin_unlock_irqrestore(sst->lock_irqsave, sst->data);
- }
- 
-+#ifdef __cproc__
-+static inline void __scoped_seqlock_invalid_target(void) { }
-+#else
- extern void __scoped_seqlock_invalid_target(void);
-+#endif
- 
- #if (defined(CONFIG_CC_IS_GCC) && CONFIG_GCC_VERSION < 90000) || \
- 	defined(CONFIG_KASAN) || defined(CONFIG_UBSAN_ALIGNMENT)

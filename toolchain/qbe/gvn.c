@@ -449,12 +449,97 @@ propjnz0(Fn *fn, Blk *bif, Blk *s0, Blk *snon0, Ref r, int cls)
 	}
 }
 
+/* Two refs that denote the same value.  Constant refs are distinct
+ * indices into the function's constant pool even when they hold the same
+ * value, so compare the constants themselves. */
+static int
+sameval(Fn *fn, Ref a, Ref b)
+{
+	Con *ca, *cb;
+
+	if (req(a, b))
+		return 1;
+	if (rtype(a) != RCon || rtype(b) != RCon)
+		return 0;
+	if (a.val >= (uint)fn->ncon || b.val >= (uint)fn->ncon)
+		return 0;
+	ca = &fn->con[a.val];
+	cb = &fn->con[b.val];
+	return ca->type == cb->type && symeq(ca->sym, cb->sym)
+		&& ca->bits.i == cb->bits.i;
+}
+
+/* Value of a phi whose incoming values are all the same reference. */
+static Ref
+sameref(Fn *fn, Ref r)
+{
+	Blk *b;
+	Phi *p;
+	uint n;
+	Ref a;
+	int ok;
+
+	if (rtype(r) != RTmp || r.val >= (uint)fn->ntmp)
+		return r;
+	/* a phi definition is a definition without an instruction */
+	if (fn->tmp[r.val].def || fn->tmp[r.val].ndef == 0)
+		return r;
+	for (b = fn->start; b; b = b->link)
+		for (p = b->phi; p; p = p->link) {
+			if (!req(p->to, r) || p->narg == 0)
+				continue;
+			a = p->arg[0];
+			ok = 1;
+			for (n = 1; n < p->narg; n++)
+				if (!sameval(fn, p->arg[n], a)) {
+					ok = 0;
+					break;
+				}
+
+			if (ok)
+				return a;
+			return r;
+		}
+	return r;
+}
+
+/* Follow copies and single-valued phis to the value a branch actually
+ * tests.  A condition that reaches a branch through copies of a constant
+ * (the usual shape after inlining a helper and propagating a constant
+ * argument into it) is a constant branch. */
+static Ref
+constref(Fn *fn, Ref r)
+{
+	Tmp *t;
+	Ins *d;
+	Ref p;
+	int n;
+
+	for (n = 0; n < 64; n++) {
+		if (rtype(r) != RTmp || r.val >= (uint)fn->ntmp)
+			break;
+		t = &fn->tmp[r.val];
+		d = t->def;
+		if (d && d->op == Ocopy && !req(d->arg[0], R)) {
+			r = d->arg[0];
+			continue;
+		}
+		p = sameref(fn, r);
+		if (!req(p, r)) {
+			r = p;
+			continue;
+		}
+		break;
+	}
+	return r;
+}
+
 static void
 dedupjmp(Fn *fn, Blk *b)
 {
 	Blk **ps;
 	int64_t v;
-	Ref arg;
+	Ref arg, ca;
 	int cls, eqval, z;
 
 	if (b->jmp.type != Jjnz)
@@ -471,6 +556,9 @@ dedupjmp(Fn *fn, Blk *b)
 	/* collapse trivial/constant jnz to jmp */
 	v = 1;
 	z = 0;
+	ca = constref(fn, b->jmp.arg);
+	if (!req(ca, b->jmp.arg) && isconbits(fn, ca, &v))
+		b->jmp.arg = ca;
 	if (b->s1 == b->s2
 	|| isconbits(fn, b->jmp.arg, &v)
 	|| zeroval(fn, b, b->jmp.arg, Kw, &z)) {
@@ -481,6 +569,27 @@ dedupjmp(Fn *fn, Blk *b)
 		b->jmp.type = Jjmp;
 		b->jmp.arg = R;
 	}
+}
+
+/* Collapse a jnz on a value that is a constant after propagation through
+ * copies and phis.  Returns 1 when the branch was replaced by a jump. */
+static int
+cjmpfold(Fn *fn, Blk *b)
+{
+	Ref ca;
+	int64_t v;
+
+	if (b->jmp.type != Jjnz)
+		return 0;
+	ca = constref(fn, b->jmp.arg);
+	if (req(ca, b->jmp.arg) || !isconbits(fn, ca, &v))
+		return 0;
+	if (v == 0)
+		b->s1 = b->s2;
+	b->jmp.type = Jjmp;
+	b->jmp.arg = R;
+	b->s2 = 0;
+	return 1;
 }
 
 static void
@@ -556,6 +665,23 @@ gvn(Fn *fn)
 		dedupjmp(fn, b);
 	}
 	rebuildcfg(fn);
+
+	/* Pruning the edges and phis that became dead can expose further
+	 * constant conditions (a phi keeps its incoming value from a dead
+	 * predecessor until the block is pruned), so fold and prune until
+	 * nothing changes. */
+	for (n = 0; n < 8; n++) {
+		int chg = 0;
+		uint k;
+
+		for (k = 0; k < fn->nblk; k++)
+			if (cjmpfold(fn, fn->rpo[k]))
+				chg = 1;
+		if (!chg)
+			break;
+		rebuildcfg(fn);
+	}
+
 	free(gvntbl);
 	gvntbl = 0;
 
