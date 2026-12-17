@@ -274,13 +274,27 @@ tagspec(struct scope *s)
 			attr(s, NULL, 0);
 			if (consume(TASSIGN)) {
 				e = eval(condexpr(s));
-				if (e->kind != EXPRCONST || !(e->type->prop & PROPINT))
+				if (e->kind != EXPRCONST ||
+				    !(e->type->prop & (PROPINT|PROPINT128)))
 					error(&tok.loc, "expected integer constant expression");
+				if (e->type->kind == TYPEINT128 && e->consthi != 0)
+					error(&tok.loc, "enumerator value cannot be represented in an enum type");
 				value = e->u.constant.u;
-				if (!t->base)
-					et = typehasint(&typeint, value, e->type->u.arith.issigned) ? &typeint : e->type;
-				else if (!typehasint(et, value, e->type->u.arith.issigned))
+				if (!t->base) {
+					if (e->type->kind == TYPEINT128) {
+						sign = e->type->u.arith.issigned;
+						for (i = 0; i < countof(inttypes); ++i) {
+							et = inttypes[i][sign];
+							if (typehasint(et, value, sign))
+								break;
+						}
+						assert(i < countof(inttypes));
+					} else {
+						et = typehasint(&typeint, value, e->type->u.arith.issigned) ? &typeint : e->type;
+					}
+				} else if (!typehasint(et, value, e->type->u.arith.issigned)) {
 					goto invalid;
+				}
 			} else if (value == 0 && !et->u.arith.issigned || value == 1ull << 63 && et->u.arith.issigned) {
 				error(&tok.loc, "no %ssigned integer type can represent enumerator value", et->u.arith.issigned ? "" : "un");
 			} else if (!typehasint(et, value, et->u.arith.issigned)) {
@@ -782,6 +796,8 @@ declaratortypes(struct scope *s, struct list *result, char **name, int *align, s
 				t->incomplete = false;
 			} else if (!consume(TRBRACK)) {
 				e = assignexpr(s);
+				if (e->type->kind == TYPEINT128)
+					error(&tok.loc, "array length cannot have __int128 type");
 				if (!(e->type->prop & PROPINT))
 					error(&tok.loc, "array length expression must have integer type");
 				t->u.array.length = e;
@@ -1494,7 +1510,7 @@ decl(struct scope *s, struct func *f)
 			 * Emit the assembler weak/hidden directives directly. */
 			if (!f && d->weak && d->linkage == LINKEXTERN && !d->defined) {
 				const char *sym = d->asmname ? d->asmname : d->name;
-				size_t sl = strlen(sym), bl = sl + 32;
+				size_t sl = strlen(sym), bl = 2 * sl + 32;
 				char *raw = xmalloc(bl);
 				int rn = 0;
 				rn += snprintf(raw + rn, bl - (size_t)rn, ".weak %s\n", sym);
@@ -1619,6 +1635,10 @@ decl(struct scope *s, struct func *f)
 						curfunc = NULL;
 						s = delscope(s);
 						delfunc(f);
+						/* The body will be parsed again from
+						 * the recorded tokens; uses noted for
+						 * this first pass are stale. */
+						asmimmpurge();
 						return true;
 					} else {
 						free(btoks);

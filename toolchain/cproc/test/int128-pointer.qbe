@@ -1,0 +1,110 @@
+type :int128.1 = align 16 { l, l }
+export
+function l $advance(l %.1, :int128.1 %.3) {
+@start.1
+	%.2 =l alloc8 8
+	storel %.1, %.2
+@body.2
+	%.4 =l loadl %.2
+	%.5 =l loadl %.3
+	%.6 =l mul %.5, 4
+	%.7 =l add %.4, %.6
+	ret %.7
+}
+type :uint128.2 = align 16 { l, l }
+export
+function w $index(l %.8, :uint128.2 %.10) {
+@start.3
+	%.9 =l alloc8 8
+	storel %.8, %.9
+@body.4
+	%.11 =l loadl %.9
+	%.12 =l loadl %.10
+	%.13 =l mul %.12, 4
+	%.14 =l add %.11, %.13
+	%.15 =w loadw %.14
+	ret %.15
+}
+export
+function :uint128.2 $shift_by(:int128.1 %.16) {
+@start.5
+	%.17 =l alloc16 16
+	%.57 =l alloc16 16
+@body.6
+	storel 1, %.17
+	%.18 =l add %.17, 8
+	storel 0, %.18
+	%.19 =l loadl %.16
+	%.20 =l loadl %.17
+	%.21 =l add %.17, 8
+	%.22 =l loadl %.21
+	%.23 =w cultl %.19, 64
+	%.24 =w ceql %.19, 0
+	%.25 =l and %.19, 63
+	%.26 =l sub 64, %.25
+	%.27 =l and %.26, 63
+	%.28 =l shl %.20, %.25
+	%.29 =l shr %.20, %.27
+	%.30 =l shl %.22, %.25
+	%.31 =l or %.30, %.29
+	%.32 =l shl %.20, %.25
+	%.33 =l extuw %.23
+	%.34 =l sub 0, %.33
+	%.35 =l xor %.34, 18446744073709551615
+	%.36 =l and 0, %.35
+	%.37 =l and %.28, %.34
+	%.38 =l or %.37, %.36
+	%.39 =l extuw %.23
+	%.40 =l sub 0, %.39
+	%.41 =l xor %.40, 18446744073709551615
+	%.42 =l and %.32, %.41
+	%.43 =l and %.31, %.40
+	%.44 =l or %.43, %.42
+	%.45 =l extuw %.24
+	%.46 =l sub 0, %.45
+	%.47 =l xor %.46, 18446744073709551615
+	%.48 =l and %.44, %.47
+	%.49 =l and %.22, %.46
+	%.50 =l or %.49, %.48
+	%.51 =l extuw %.24
+	%.52 =l sub 0, %.51
+	%.53 =l xor %.52, 18446744073709551615
+	%.54 =l and %.38, %.53
+	%.55 =l and %.20, %.52
+	%.56 =l or %.55, %.54
+	storel %.56, %.57
+	%.58 =l add %.57, 8
+	storel %.50, %.58
+	ret %.57
+}
+export
+function w $nullpt(:uint128.2 %.59) {
+@start.7
+	%.60 =l alloc8 8
+	%.63 =l alloc16 16
+@body.8
+	storel 0, %.60
+	%.61 =l loadl %.60
+	%.62 =w ceql %.61, 0
+	jnz %.62, @logic_and.12, @logic_false.10
+@logic_and.12
+	storel 0, %.63
+	%.64 =l add %.63, 8
+	storel 0, %.64
+	%.65 =l loadl %.59
+	%.66 =l add %.59, 8
+	%.67 =l loadl %.66
+	%.68 =l loadl %.63
+	%.69 =l add %.63, 8
+	%.70 =l loadl %.69
+	%.71 =w ceql %.65, %.68
+	%.72 =w ceql %.67, %.70
+	%.73 =w and %.72, %.71
+	jnz %.73, @logic_true.9, @logic_false.10
+@logic_true.9
+	jmp @logic_join.11
+@logic_false.10
+@logic_join.11
+	%.74 =w phi @logic_true.9 1, @logic_false.10 0
+	ret %.74
+}

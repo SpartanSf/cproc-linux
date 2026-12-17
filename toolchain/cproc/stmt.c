@@ -103,6 +103,7 @@ parseasm(struct scope *s, bool toplevel)
 	bool extended = false;
 	bool isvolatile = false;
 	char *tmpl;
+	struct location asmkwloc = tok.loc;
 
 	next(); /* consume asm */
 	for (;;) {
@@ -186,7 +187,7 @@ parseasm(struct scope *s, bool toplevel)
 			labels[i].go = scopelabel(curfunc, s, labels[i].name);
 		funcasm(curfunc, tmpl, ops, nops, nout,
 		        clobs, nclobs, labels, nlabels, extended,
-		        isvolatile);
+		        isvolatile, asmkwloc);
 		for (size_t i = 0; i < nops; i++)
 			delexpr(ops[i].expr);
 	}
@@ -461,6 +462,8 @@ stmt(struct func *f, struct scope *s)
 		e = expr(s);
 		expect(TRPAREN, "after expression");
 
+		if (e->type->kind == TYPEINT128)
+			error(&tok.loc, "switch statement controlling expression cannot have __int128 type");
 		if (!(e->type->prop & PROPINT))
 			error(&tok.loc, "controlling expression of switch statement must have integer type");
 		e = exprpromote(e);

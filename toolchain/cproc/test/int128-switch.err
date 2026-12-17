@@ -1,0 +1,1 @@
+error: switch statement controlling expression cannot have __int128 type
