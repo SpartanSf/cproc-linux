@@ -1,0 +1,33 @@
+# Regression test for presimpl: an indirect call through a function pointer
+# loaded from a slot may write memory through the pointer argument, so the
+# tracked constant for %x must be dropped at the call.
+
+function w $g(l %p) {
+@start
+	storew 9, %p
+	ret 0
+}
+
+export function w $f() {
+@start
+	%x =l alloc4 4
+	%fp =l alloc8 8
+	%arg =l alloc8 8
+	storew 0, %x
+	storel %x, %arg
+	storel $g, %fp
+	%t =l loadl %fp
+	%a =l loadl %arg
+	%r =w call %t(l %a)
+	%v =w loadw %x
+	jnz %v, @T, @F
+@T
+	ret 1
+@F
+	ret 0
+}
+
+# >>> driver
+# extern int f(void);
+# int main(void) { return f() == 1 ? 0 : 1; }
+# <<<

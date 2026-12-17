@@ -1,0 +1,21 @@
+# Regression test for presimpl: an inline-assembly memory operation (here
+# the native addml lowering used for `addl $7, (%0)`) writes the tracked
+# slot, so the following load must see 7 and not the earlier 0.
+
+export function w $f() {
+@start
+	%x =l alloc4 4
+	storew 0, %x
+	addml 7, %x
+	%v =w loadw %x
+	jnz %v, @T, @F
+@T
+	ret 1
+@F
+	ret 0
+}
+
+# >>> driver
+# extern int f(void);
+# int main(void) { return f() == 1 ? 0 : 1; }
+# <<<

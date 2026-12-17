@@ -1,0 +1,67 @@
+# Regression test for presimpl constant forwarding width tracking.  A
+# constant stored at one width may only be forwarded to a load of the same
+# integer width, with sign extension applied for the signed loads.
+
+# 8-byte store, 4-byte load: the low word of 0x100000000 is 0.
+export function w $narrow() {
+@start
+	%a =l alloc8 8
+	storel 4294967296, %a
+	%v =w loadw %a
+	jnz %v, @T, @F
+@T
+	ret 1
+@F
+	ret 0
+}
+
+# 4-byte store of 0x100000000 stores 0; the reloaded word is 0.
+export function w $wrap() {
+@start
+	%a =l alloc4 4
+	storew 4294967296, %a
+	%v =w loadw %a
+	jnz %v, @T, @F
+@T
+	ret 1
+@F
+	ret 0
+}
+
+# Same width: the forwarded constant is still 5.
+export function w $same() {
+@start
+	%a =l alloc4 4
+	storew 5, %a
+	%v =w loadw %a
+	jnz %v, @T, @F
+@T
+	ret 1
+@F
+	ret 0
+}
+
+# Byte store 255 read back with loadsb is -1, not 255.
+export function w $sign() {
+@start
+	%a =l alloc4 4
+	storeb 255, %a
+	%v =w loadsb %a
+	%c =w ceqw %v, -1
+	jnz %c, @T, @F
+@T
+	ret 1
+@F
+	ret 0
+}
+
+# >>> driver
+# extern int narrow(void), wrap(void), same(void), sign(void);
+# int main(void) {
+# 	if (narrow() != 0) return 1;
+# 	if (wrap() != 0) return 2;
+# 	if (same() != 1) return 3;
+# 	if (sign() != 1) return 4;
+# 	return 0;
+# }
+# <<<

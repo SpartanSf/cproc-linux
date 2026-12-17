@@ -562,7 +562,8 @@ dedupjmp(Fn *fn, Blk *b)
 	if (b->s1 == b->s2
 	|| isconbits(fn, b->jmp.arg, &v)
 	|| zeroval(fn, b, b->jmp.arg, Kw, &z)) {
-		if (v == 0 || z)
+		/* jnz tests the low 32 bits of its argument */
+		if ((uint32_t)v == 0 || z)
 			b->s1 = b->s2;
 		/* we later move active ins out of dead blks */
 		b->s2 = 0;
@@ -584,7 +585,8 @@ cjmpfold(Fn *fn, Blk *b)
 	ca = constref(fn, b->jmp.arg);
 	if (req(ca, b->jmp.arg) || !isconbits(fn, ca, &v))
 		return 0;
-	if (v == 0)
+	/* jnz tests the low 32 bits of its argument */
+	if ((uint32_t)v == 0)
 		b->s1 = b->s2;
 	b->jmp.type = Jjmp;
 	b->jmp.arg = R;

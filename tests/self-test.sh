@@ -65,7 +65,7 @@ for name in driver_config driver_basic attr_align asm_thunk attr_parse \
          pragma_operator builtin_strlen asm_imm_const empty_inner_init \
          local_align64 dead_argument dead_branch_fold inline_once int128 \
          inline_asm_const int128_arith asm_imm_addr asm_imm_inline \
-         asm_imm_cast; do
+         asm_imm_cast inline_parc_value; do
 	if compile_with "$CPROC" "$name"; then
 		linkrun "$name" "$TMP/$name.o" || true
 	else
@@ -321,6 +321,29 @@ if compile inline_helper && compile inline_call; then
 	fi
 else
 	note_fail "inline_helper/inline_call: compile"
+fi
+
+# Dead argument elision must not replace arguments at calls to an exported,
+# default-visibility function: another shared object can interpose the
+# symbol at load time, so the callee that runs may read the parameter even
+# though the local definition does not.  (Local/static and hidden callees,
+# and kernel builds, still elide.)
+if "$CPROC" -c -o "$TMP/ip_lib.o" \
+      "$ROOT/tests/deadarg_interpose_lib.c" &&
+   "$GCC" -shared -o "$TMP/libdeadarg.so" "$TMP/ip_lib.o" &&
+   "$GCC" -c -o "$TMP/ip_main.o" \
+      "$ROOT/tests/deadarg_interpose_main.c" &&
+   "$GCC" -no-pie -o "$TMP/ip_main" "$TMP/ip_main.o" \
+      -L"$TMP" -ldeadarg -Wl,-rpath,"$TMP" &&
+   "$GCC" -shared -fPIC -o "$TMP/libinterpose.so" \
+      "$ROOT/tests/deadarg_interpose_preload.c"; then
+	if LD_PRELOAD="$TMP/libinterpose.so" "$TMP/ip_main"; then
+		note_pass "deadarg keeps interposable argument"
+	else
+		note_fail "deadarg elided interposable argument"
+	fi
+else
+	note_fail "deadarg interpose: build"
 fi
 
 if "$DRIVER" -c -mcmodel=kernel -mno-sse -fno-pie \

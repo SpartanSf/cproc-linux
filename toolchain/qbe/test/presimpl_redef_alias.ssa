@@ -1,0 +1,23 @@
+# Regression test for presimpl: a tracked slot whose base temporary is
+# redefined must not keep the old constant.  %x first points at a slot
+# holding 0, then at a slot holding 1; the load must see 1.
+
+export function w $f() {
+@start
+	%x =l alloc4 4
+	%y =l alloc4 4
+	storew 0, %x
+	storew 1, %y
+	%x =l copy %y
+	%v =w loadw %x
+	jnz %v, @T, @F
+@T
+	ret 1
+@F
+	ret 0
+}
+
+# >>> driver
+# extern int f(void);
+# int main(void) { return f() == 1 ? 0 : 1; }
+# <<<

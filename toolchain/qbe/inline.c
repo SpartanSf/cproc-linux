@@ -2,6 +2,7 @@
 #include <string.h>
 
 extern int qbe_code16;
+extern int qbe_kernel_cmodel;
 
 /* cproc-linux: small-function inliner.
  *
@@ -62,6 +63,115 @@ presimpl_consttruth(Fn *fn, Ref r, int *truth)
 	return 1;
 }
 
+/* Width in bytes written by an integer store, 0 when the instruction does
+ * not carry an integer constant that a load may recover. */
+static int
+presimpl_storewidth(int op)
+{
+	switch (op) {
+	case Ostoreb: return 1;
+	case Ostoreh: return 2;
+	case Ostorew: return 4;
+	case Ostorel: return 8;
+	default: return 0;
+	}
+}
+
+/* Width in bytes read by an integer load, 0 for a non-integer load.  A
+ * constant stored at one width may only be forwarded to a load of the same
+ * width: a narrower load truncates and a wider one reads bytes the store
+ * did not write. */
+static int
+presimpl_loadwidth(Ins *i)
+{
+	switch (i->op) {
+	case Oloadsb:
+	case Oloadub: return 1;
+	case Oloadsh:
+	case Oloaduh: return 2;
+	case Oloadsw:
+	case Oloaduw: return 4;
+	case Oload: return i->cls == Kw ? 4 : i->cls == Kl ? 8 : 0;
+	default: return 0;
+	}
+}
+
+/* Constant a store puts in memory, truncated to the stored width so that a
+ * later load of that width reads the same bits. */
+static Ref
+presimpl_storeval(Fn *fn, Ref v, int w)
+{
+	Con c;
+	int64_t x;
+
+	if (w <= 0 || rtype(v) != RCon || v.val >= (uint)fn->ncon)
+		return R;
+	if (fn->con[v.val].type != CBits)
+		return R;
+	x = fn->con[v.val].bits.i;
+	switch (w) {
+	case 1: x = (uint8_t)x; break;
+	case 2: x = (uint16_t)x; break;
+	case 4: x = (uint32_t)x; break;
+	default: break;
+	}
+	if (x == fn->con[v.val].bits.i)
+		return v;
+	c = fn->con[v.val];
+	c.bits.i = x;
+	return newcon(&c, fn);
+}
+
+/* Constant a load of width w recovers from a stored constant.  Only an
+ * exact-width integer load is forwarded; sign-extending loads extend the
+ * stored bits. */
+static Ref
+presimpl_loadval(Fn *fn, Ref v, int w, Ins *ld)
+{
+	Con c;
+	int64_t x;
+
+	if (w <= 0 || presimpl_loadwidth(ld) != w)
+		return R;
+	if (rtype(v) != RCon || v.val >= (uint)fn->ncon)
+		return R;
+	if (fn->con[v.val].type != CBits)
+		return R;
+	x = fn->con[v.val].bits.i;
+	switch (ld->op) {
+	case Oloadsb: x = (int8_t)x; break;
+	case Oloadub: x = (uint8_t)x; break;
+	case Oloadsh: x = (int16_t)x; break;
+	case Oloaduh: x = (uint16_t)x; break;
+	case Oloadsw: x = (int32_t)x; break;
+	case Oloaduw: x = (uint32_t)x; break;
+	case Oload: x = ld->cls == Kw ? (uint32_t)x : x; break;
+	default: return R;
+	}
+	if (x == fn->con[v.val].bits.i)
+		return v;
+	c = fn->con[v.val];
+	c.bits.i = x;
+	return newcon(&c, fn);
+}
+
+/* May this instruction write memory that a tracked slot could alias?  Plain
+ * stores are handled separately; anything that is not a known pure
+ * operation is conservatively treated as a clobber. */
+static int
+presimpl_memclob(int op)
+{
+	if (op >= NPubOp)
+		return 1;
+	if (op == Ocall || op == Obarrier || op == Ovastart)
+		return 1;
+	if (isload(op) || op == Ocopy || op == Odbgloc)
+		return 0;
+	if (ispar(op) || isarg(op))
+		return 0;
+	return !presimpl_pure(op);
+}
+
 static void
 presimpl_phi_drop(Blk *blk, Blk *pred)
 {
@@ -99,6 +209,7 @@ presimpl(Fn *fn)
 	Ref *cval;
 	uint *ndef;
 	Blk **defblk;
+	uchar *alloct;
 	uint *use;
 	uint nblk, t, gen, nreach, k, w, bi;
 	Blk **queue;
@@ -112,6 +223,9 @@ presimpl(Fn *fn)
 	cval = emalloc(fn->ntmp * sizeof cval[0]);
 	ndef = emalloc(fn->ntmp * sizeof ndef[0]);
 	defblk = emalloc(fn->ntmp * sizeof defblk[0]);
+	alloct = emalloc(fn->ntmp);
+	memset(ndef, 0, fn->ntmp * sizeof ndef[0]);
+	memset(alloct, 0, fn->ntmp);
 	for (t = 0; t < (uint)fn->ntmp; t++)
 		cval[t] = R, defblk[t] = NULL;
 	/* Pre-scan definitions, including phis, so that only single-def
@@ -126,62 +240,118 @@ presimpl(Fn *fn)
 			    i->to.val < (uint)fn->ntmp) {
 				ndef[i->to.val]++;
 				defblk[i->to.val] = b;
+				if (isalloc(i->op))
+					alloct[i->to.val] = 1;
 			}
 	}
 	for (bi = 0; bi < nblk; bi++) {
 		Ref *slotval;
+		int *slotw;
 		uint *slottouch, nslottouch;
-		uint k2;
+		uint k2, s;
+		int isbase;
 
 		/* Forward a constant stored into a local slot to the loads
 		 * in the same block (cproc emits alloc/store/load for
-		 * parameter copies and for loop variables).  Only slots that
-		 * are direct alloc results are tracked, and the map is
-		 * dropped at any call, which may write through an escaping
-		 * pointer. */
+		 * parameter copies and for loop variables).  Only direct,
+		 * single-definition alloc results are tracked, and every
+		 * store is an alias barrier: a store through any pointer may
+		 * overwrite any tracked slot, so all entries are dropped.
+		 * Calls, blits, variadic setup and inline-assembly memory
+		 * operations clobber memory as well. */
 		slotval = emalloc(fn->ntmp * sizeof slotval[0]);
+		slotw = emalloc(fn->ntmp * sizeof slotw[0]);
 		slottouch = emalloc(fn->ntmp * sizeof slottouch[0]);
-		for (t = 0; t < (uint)fn->ntmp; t++)
+		for (t = 0; t < (uint)fn->ntmp; t++) {
 			slotval[t] = R;
+			slotw[t] = 0;
+		}
 		nslottouch = 0;
 		b = fn->rpo[bi];
 		for (i = b->ins; i < &b->ins[b->nins]; i++) {
 			Ref v;
-			int has;
+			int has, ws;
 
-			if (isalloc(i->op) && rtype(i->to) == RTmp &&
-			    i->to.val >= Tmp0 && i->to.val < (uint)fn->ntmp) {
+			/* A tracked base redefined by anything other than its
+			 * own alloc no longer denotes the tracked object. */
+			if (rtype(i->to) == RTmp && i->to.val < (uint)fn->ntmp &&
+			    slotw[i->to.val] && !isalloc(i->op)) {
 				slotval[i->to.val] = R;
-				slottouch[nslottouch++] = i->to.val;
+				slotw[i->to.val] = 0;
+			}
+			/* Any use of a tracked base other than as the
+			 * address of a load or store lets the address escape:
+			 * something else may write through it. */
+			for (k2 = 0; k2 < 2; k2++) {
+				if (rtype(i->arg[k2]) != RTmp ||
+				    i->arg[k2].val >= (uint)fn->ntmp)
+					continue;
+				s = i->arg[k2].val;
+				if (!slotw[s])
+					continue;
+				isbase = (k2 == 0 && isload(i->op)) ||
+				         (k2 == 1 && isstore(i->op));
+				if (!isbase) {
+					slotval[s] = R;
+					slotw[s] = 0;
+				}
+			}
+			if (isalloc(i->op)) {
+				if (rtype(i->to) == RTmp &&
+				    i->to.val < (uint)fn->ntmp) {
+					slotval[i->to.val] = R;
+					slotw[i->to.val] = 0;
+				}
 				continue;
 			}
-			if (isstore(i->op) && rtype(i->arg[1]) == RTmp &&
-			    i->arg[1].val >= Tmp0 &&
-			    i->arg[1].val < (uint)fn->ntmp &&
-			    defblk[i->arg[1].val] == b) {
-				v = R;
-				if (rtype(i->arg[0]) == RCon)
-					v = i->arg[0];
-				else if (rtype(i->arg[0]) == RTmp &&
-				         i->arg[0].val >= Tmp0 &&
-				         i->arg[0].val < (uint)fn->ntmp &&
-				         ndef[i->arg[0].val] == 1)
-					v = cval[i->arg[0].val];
-				slotval[i->arg[1].val] = v;
+			if (isstore(i->op)) {
+				ws = presimpl_storewidth(i->op);
+				/* the store may alias every tracked slot */
+				for (k2 = 0; k2 < nslottouch; k2++) {
+					slotval[slottouch[k2]] = R;
+					slotw[slottouch[k2]] = 0;
+				}
+				nslottouch = 0;
+				if (ws > 0 && rtype(i->arg[1]) == RTmp &&
+				    (s = i->arg[1].val) < (uint)fn->ntmp &&
+				    alloct[s] && ndef[s] == 1 && defblk[s] == b) {
+					v = R;
+					if (rtype(i->arg[0]) == RCon)
+						v = i->arg[0];
+					else if (rtype(i->arg[0]) == RTmp &&
+					         i->arg[0].val >= Tmp0 &&
+					         i->arg[0].val < (uint)fn->ntmp &&
+					         ndef[i->arg[0].val] == 1)
+						v = cval[i->arg[0].val];
+					v = presimpl_storeval(fn, v, ws);
+					if (!req(v, R)) {
+						slotval[s] = v;
+						slotw[s] = ws;
+						slottouch[nslottouch++] = s;
+					}
+				}
 				continue;
 			}
-			if (isload(i->op) && rtype(i->arg[0]) == RTmp &&
-			    i->arg[0].val >= Tmp0 &&
-			    i->arg[0].val < (uint)fn->ntmp &&
-			    defblk[i->arg[0].val] == b)
-				cval[i->to.val] = slotval[i->arg[0].val];
+			if (isload(i->op) && !i->vol &&
+			    rtype(i->arg[0]) == RTmp &&
+			    (s = i->arg[0].val) < (uint)fn->ntmp &&
+			    defblk[s] == b && slotw[s] &&
+			    rtype(i->to) == RTmp && i->to.val >= Tmp0 &&
+			    i->to.val < (uint)fn->ntmp)
+				cval[i->to.val] = presimpl_loadval(fn, slotval[s],
+				                                   slotw[s], i);
 			else if (rtype(i->to) == RTmp && i->to.val >= Tmp0 &&
 			         i->to.val < (uint)fn->ntmp)
 				cval[i->to.val] = R;
 
-			if (i->op == Ocall || i->op == Obarrier || i->vol)
-				for (k2 = 0; k2 < nslottouch; k2++)
+			if (i->op == Ocall || i->op == Obarrier || i->vol ||
+			    presimpl_memclob(i->op)) {
+				for (k2 = 0; k2 < nslottouch; k2++) {
 					slotval[slottouch[k2]] = R;
+					slotw[slottouch[k2]] = 0;
+				}
+				nslottouch = 0;
+			}
 
 			if (rtype(i->to) != RTmp || i->to.val < Tmp0 ||
 			    i->to.val >= (uint)fn->ntmp)
@@ -213,6 +383,7 @@ presimpl(Fn *fn)
 			cval[t] = has ? v : R;
 		}
 		free(slotval);
+		free(slotw);
 		free(slottouch);
 		/* Fold constant conditional jumps. */
 		if (b->jmp.type == Jjnz && b->s1 && b->s2) {
@@ -241,6 +412,7 @@ presimpl(Fn *fn)
 	free(cval);
 	free(ndef);
 	free(defblk);
+	free(alloct);
 
 	/* Reachability from entry, preserving original block order. */
 	if (++pgen == 0) {
@@ -546,6 +718,13 @@ analyze(Fn *fn, struct cand *c)
 		if (!ispar(i->op))
 			break;
 		if (i->op != Opar && i->op != Oparc)
+			return 0;
+		/* A by-value aggregate argument is passed by reference to
+		 * a copy the calling convention makes.  Inlining binds the
+		 * callee's parameter to the caller's object, so a store to
+		 * the parameter would mutate the caller's value; refuse
+		 * these callees instead of materializing a private copy. */
+		if (i->op == Oparc)
 			return 0;
 		if (rtype(i->to) != RTmp || i->to.val < Tmp0)
 			return 0;
@@ -1276,6 +1455,31 @@ deadscan(Fn *fn, uint *ucount)
 	deadcount(fn->retr, fn, ucount);
 }
 
+/* The single instruction defining temp t, or NULL when it has no
+ * instruction definition or more than one.  A phi definition is not an
+ * instruction and makes the result ambiguous. */
+static Ins *
+paramdef(Fn *fn, uint t)
+{
+	Blk *b;
+	Phi *p;
+	Ins *i, *d;
+
+	d = NULL;
+	for (b = fn->start; b; b = b->link) {
+		for (p = b->phi; p; p = p->link)
+			if (req(p->to, TMP(t)))
+				return NULL;
+		for (i = b->ins; i < &b->ins[b->nins]; i++)
+			if (req(i->to, TMP(t))) {
+				if (d)
+					return NULL;
+				d = i;
+			}
+	}
+	return d;
+}
+
 /* Is parameter temp p never read?  cproc spills every parameter into a stack
  * slot on entry, so a parameter that is only stored into a slot that is
  * never read (and never escapes) is unused as well: the store is dead. */
@@ -1284,7 +1488,7 @@ paramunused(Fn *fn, uint p, uint *ucount)
 {
 	Blk *b;
 	Phi *p_;
-	Ins *i;
+	Ins *i, *d;
 	uint j, s;
 
 	for (b = fn->start; b; b = b->link) {
@@ -1299,11 +1503,17 @@ paramunused(Fn *fn, uint p, uint *ucount)
 			if (ispar(i->op))
 				continue;
 			if (req(i->arg[0], TMP(p))) {
-				/* p spilled into a slot nobody reads? */
-				if (!(isstore(i->op) &&
+				/* p spilled into a dead slot?  The slot must
+				 * be a local allocation of this function
+				 * whose only use is this store; any other
+				 * pointer (a parameter, a loaded value) may
+				 * point at observable memory. */
+				if (!(isstore(i->op) && !i->vol &&
 				      rtype(i->arg[1]) == RTmp &&
 				      (s = i->arg[1].val) < (uint)fn->ntmp &&
-				      ucount[s] == 1))
+				      ucount[s] == 1 &&
+				      (d = paramdef(fn, s)) != NULL &&
+				      isalloc(d->op)))
 					return 0;
 				continue;
 			}
@@ -1380,8 +1590,21 @@ deadarg(Fn **fns, int nfns, struct fmap *m)
 					    (co->sym.type == SGlo ||
 					     co->sym.type == SExt)) {
 						ci = fmap_find(m, str(co->sym.id));
+						/* An exported default-visibility
+						 * callee may be interposed by
+						 * another object, so the
+						 * function that actually runs
+						 * need not be the one analyzed
+						 * here: keep the real argument.
+						 * Hidden symbols and kernel
+						 * builds (which rely on elision
+						 * for apply_retpolines) keep
+						 * the old behavior. */
 						if (ci >= 0 && ci != i && da[ci].ok &&
-						    !fns[ci]->lnk.weak) {
+						    !fns[ci]->lnk.weak &&
+						    (!fns[ci]->lnk.export ||
+						     fns[ci]->lnk.hidden ||
+						     qbe_kernel_cmodel)) {
 							as = idx;
 							while (as > 0 &&
 							       isarg(b->ins[as-1].op))
