@@ -890,7 +890,13 @@ static int parse_expr_term(const char **pp, struct expr_val *ev)
             const char *bp = p + 2;
             uv = 0;
             while (*bp == '0' || *bp == '1') uv = (uv << 1) | (uint64_t)(*bp++ - '0');
+            if (isalnum((unsigned char)*bp) || *bp == '_')
+                die_linef("bad binary literal '%.*s'",
+                          (int)(strcspn(p, " \t,)")), p);
             endp = (char *)bp;
+        } else if (p[0] == '0' && (p[1] == 'b' || p[1] == 'B')) {
+            die_linef("bad binary literal '%.*s'",
+                      (int)(strcspn(p, " \t,)")), p);
         } else {
             uv = (uint64_t)strtoull(p, &endp, 0);
         }
@@ -1211,6 +1217,20 @@ static int ce_parse_primary(const char **pp, struct ce_value *v)
             *pp = q + 1;
             return 1;
         }
+        if (p[0] == '0' && (p[1] == 'b' || p[1] == 'B')) {
+            /* GAS binary literal: 0b[01]+ (no other digits allowed). */
+            const char *bp = p + 2;
+            if (*bp != '0' && *bp != '1')
+                die_linef("bad binary literal '%.*s'", (int)(strcspn(p, " \t,)")), p);
+            int64_t u = 0;
+            while (*bp == '0' || *bp == '1')
+                u = (u << 1) | (int64_t)(*bp++ - '0');
+            if (isalnum((unsigned char)*bp) || *bp == '_')
+                die_linef("bad binary literal '%.*s'", (int)(strcspn(p, " \t,)")), p);
+            ce_num(v, u);
+            *pp = bp;
+            return 1;
+        }
         char *end = NULL;
         unsigned long long u = strtoull(p, &end, 0);
         if (end == p) return 0;
@@ -1218,6 +1238,8 @@ static int ce_parse_primary(const char **pp, struct ce_value *v)
          * immediates expanded from kernel headers (e.g. 0x0700a169U). */
         while (*end == 'u' || *end == 'U' || *end == 'l' || *end == 'L')
             end++;
+        if (isalnum((unsigned char)*end) || *end == '_')
+            die_linef("junk after number '%.*s'", (int)(strcspn(p, " \t,)")), p);
         ce_num(v, (int64_t)u);
         *pp = end;
         return 1;
@@ -2084,6 +2106,26 @@ static int mem_needs_addr_prefix(const struct operand *rm)
     return mem_addr_size(rm) != x86_default_addr_size();
 }
 
+/* Segment-override prefix (fs/gs/...) must be emitted for *every* memory
+   encoder, including the SSE/VEX/EVEX and BMI* paths: GNU as emits it
+   first, before the address-size and operand-size prefixes. */
+static void emit_seg_prefix(const struct operand *rm)
+{
+    static const uint8_t seg_prefix[6] = { 0x26U, 0x2EU, 0x36U,
+                                           0x3EU, 0x64U, 0x65U };
+    if (rm != NULL && rm->kind == OP_MEM && rm->special == 1)
+        emit_byte(seg_prefix[rm->special_num & 7]);
+}
+
+/* Canonical prefix group order shared by all memory encoders:
+   [segment] [67 address size] [66 operand size] [REX].  GNU as emits
+   the same order, so byte comparisons against it hold. */
+static void emit_mem_prefixes(const struct operand *rm)
+{
+    emit_seg_prefix(rm);
+    if (mem_needs_addr_prefix(rm)) emit_byte(0x67U);
+}
+
 static void emit_opsize_prefix(enum reg_sz sz)
 {
     int m = x86_mode();
@@ -2107,10 +2149,11 @@ static void emit_rex_if_needed(int w, int r, int x, int b, int force_rex)
     }
 }
 
-/* Force a 32-bit displacement in the next ModRM.  EVEX compresses disp8
-   by the tuple element size, which emit_modrm_op() does not model, so
-   EVEX memory operands use a plain disp32 (always valid, 3 bytes longer). */
-static int vec_force_disp32 = 0;
+/* EVEX compresses a disp8 by the tuple element size: the encoded byte is
+   displacement / scale.  evex_emit() sets the scale (16 << vector length
+   for the full-vector tuple forms it encodes) so emit_modrm_op() can pick
+   the same disp8/disp32 GNU as picks.  0 means "not an EVEX operand". */
+static int evex_disp_scale = 0;
 
 static uint8_t sib_scale_bits(int scale)
 {
@@ -2281,15 +2324,29 @@ static void emit_modrm_op(uint8_t reg_field, const struct operand *rm, int imm_f
     int index = rm->has_index ? rm->index_reg : 4;
     int need_sib = rm->has_index || ((base & 7) == 4) || !rm->has_base;
 
+    int dscale = evex_disp_scale;
     uint8_t mod = 0;
     int disp_sz = 0;
     if (!rm->has_base) {
         mod = 0;
         disp_sz = 4;
     } else if (rm->expr.has_sym || rm->expr.has_sym2 ||
-               rm->expr.is_local_ref || rm->expr.is_local_ref2 ||
-               vec_force_disp32 ||
-               rm->expr.num < -128 || rm->expr.num > 127) {
+               rm->expr.is_local_ref || rm->expr.is_local_ref2) {
+        mod = 2;
+        disp_sz = 4;
+    } else if (dscale > 0) {
+        int64_t q = rm->expr.num / dscale;
+        if (rm->expr.num == 0 && (base & 7) != 5) {
+            mod = 0;
+            disp_sz = 0;
+        } else if (rm->expr.num % dscale == 0 && q >= -128 && q <= 127) {
+            mod = 1;
+            disp_sz = 1;
+        } else {
+            mod = 2;
+            disp_sz = 4;
+        }
+    } else if (rm->expr.num < -128 || rm->expr.num > 127) {
         mod = 2;
         disp_sz = 4;
     } else if (rm->expr.num != 0 || (base & 7) == 5) {
@@ -2307,7 +2364,8 @@ static void emit_modrm_op(uint8_t reg_field, const struct operand *rm, int imm_f
         emit_byte((uint8_t)((ss << 6) | ((index & 7U) << 3) | (base & 7U)));
     }
     if (disp_sz == 1) {
-        emit_byte((uint8_t)(int8_t)rm->expr.num);
+        emit_byte((uint8_t)(int8_t)(dscale > 0 ? rm->expr.num / dscale
+                                              : rm->expr.num));
     } else if (disp_sz == 4) {
         emit_abs_field(&rm->expr, 4,
                        x86_mode() == 64 ? R_X86_64_32S : R_386_32,
@@ -2317,11 +2375,7 @@ static void emit_modrm_op(uint8_t reg_field, const struct operand *rm, int imm_f
 
 static void emit_prefix_and_rex(enum reg_sz sz, int reg_r, const struct operand *rm, int byte_op)
 {
-    static const uint8_t seg_prefix[6] = { 0x26U, 0x2EU, 0x36U,
-                                           0x3EU, 0x64U, 0x65U };
-    if (rm != NULL && rm->kind == OP_MEM && rm->special == 1)
-        emit_byte(seg_prefix[rm->special_num & 7]);
-    if (mem_needs_addr_prefix(rm)) emit_byte(0x67U);
+    emit_mem_prefixes(rm);
     emit_opsize_prefix(sz);
     if (x86_mode() != 64) return;
     int w = (sz == RSZ_64);
@@ -2340,11 +2394,7 @@ static void emit_prefix_and_rex(enum reg_sz sz, int reg_r, const struct operand 
 static void emit_movx_prefix(enum reg_sz dsz, int dst_reg,
                              const struct operand *src)
 {
-    static const uint8_t seg_prefix[6] = { 0x26U, 0x2EU, 0x36U,
-                                           0x3EU, 0x64U, 0x65U };
-    if (src->kind == OP_MEM && src->special == 1)
-        emit_byte(seg_prefix[src->special_num & 7]);
-    if (mem_needs_addr_prefix(src)) emit_byte(0x67U);
+    emit_mem_prefixes(src);
     emit_opsize_prefix(dsz);
     if (x86_mode() != 64) return;
     int w = (dsz == RSZ_64);
@@ -2427,15 +2477,15 @@ static void sse_check32(int id)
     if (x86_mode() != 64 && id > 7) die_line("xmm8..15 require 64-bit mode");
 }
 
-/* Legacy encoding: [66/F2/F3] [67] [REX] 0F [38|3A] opc ModRM [imm] */
+/* Legacy encoding: [seg] [67] [66/F2/F3] [REX] 0F [38|3A] opc ModRM [imm] */
 static void sse_emit(int pfx, int map, uint8_t opc, int regf,
                      const struct operand *rm, int imm_follow)
 {
     int pb = vec_pfx_byte(pfx);
     sse_check32(regf);
     if (rm->kind == OP_REG) sse_check32(rm->reg);
+    emit_mem_prefixes(rm);
     if (pb != 0) emit_byte((uint8_t)pb);
-    if (mem_needs_addr_prefix(rm)) emit_byte(0x67U);
     emit_sse_rex(0, regf, rm);
     emit_byte(0x0FU);
     if (map == VMAP_0F38) emit_byte(0x38U);
@@ -2448,15 +2498,15 @@ static void sse_ld(int prefix, int w, uint8_t opc, const struct operand *src, in
 {
     sse_check32(regf);
     if (src->kind == OP_REG) sse_check32(src->reg);
+    emit_mem_prefixes(src);
     if (prefix != 0) emit_byte((uint8_t)prefix);
-    if (mem_needs_addr_prefix(src)) emit_byte(0x67U);
     emit_sse_rex(w, regf, src);
     emit_byte(0x0FU);
     emit_byte(opc);
     emit_modrm_op((uint8_t)regf, src, 0);
 }
 
-/* VEX encoding: [67] C5/C4 <prefix> opc ModRM [imm].
+/* VEX encoding: [seg] [67] C5/C4 <prefix> opc ModRM [imm].
    map is VMAP_*; pfx is the VPFX_* value used as the pp field; l is the
    vector length (0 = 128/ xmm, 1 = 256/ ymm); vvvv is the src1 register
    (0xF when the form reserves vvvv). */
@@ -2470,7 +2520,7 @@ static void vex_emit(int pfx, int map, int w, int l, int vvvv, int regf,
     int b = (rm->kind == OP_REG) ? (rm->reg >> 3) & 1 :
             (rm->kind == OP_MEM && rm->has_base && !rm->is_rip)
                 ? (rm->base_reg >> 3) & 1 : 0;
-    if (mem_needs_addr_prefix(rm)) emit_byte(0x67U);
+    emit_mem_prefixes(rm);
     if (map == VMAP_0F && !x && !b && !w) {
         emit_byte(0xC5U);
         emit_byte((uint8_t)(((r ^ 1) << 7) | ((~vvvv & 0xF) << 3) |
@@ -2486,9 +2536,8 @@ static void vex_emit(int pfx, int map, int w, int l, int vvvv, int regf,
     emit_modrm_op((uint8_t)regf, rm, imm_follow);
 }
 
-/* EVEX encoding: 62 P0 P1 P2 opc ModRM [imm].  Only register-source and
-   register-destination forms are used by the kernel's AVX-512 code, so
-   memory operands are encoded with a plain disp32 (see vec_force_disp32). */
+/* EVEX encoding: 62 P0 P1 P2 opc ModRM [imm].  Memory operands use the
+   disp8 scaling of the full-vector tuple (see evex_disp_scale). */
 static void evex_emit(int pfx, int map, int w, int l, int vvvv, int regf,
                       const struct operand *rm, uint8_t opc, int imm_follow)
 {
@@ -2502,16 +2551,16 @@ static void evex_emit(int pfx, int map, int w, int l, int vvvv, int regf,
     int b = (rm->kind == OP_REG) ? (rm->reg >> 3) & 1 :
             (rm->kind == OP_MEM && rm->has_base && !rm->is_rip)
                 ? (rm->base_reg >> 3) & 1 : 0;
-    if (mem_needs_addr_prefix(rm)) emit_byte(0x67U);
+    emit_mem_prefixes(rm);
     emit_byte(0x62U);
     emit_byte((uint8_t)(((r ^ 1) << 7) | ((x ^ 1) << 6) | ((b ^ 1) << 5) |
                         ((rp ^ 1) << 4) | map));
     emit_byte((uint8_t)((w << 7) | ((~vvvv & 0xF) << 3) | 0x04U | pfx));
     emit_byte((uint8_t)(((l & 3) << 5) | (((~vvvv >> 4) & 1) << 3)));
     emit_byte(opc);
-    if (rm->kind == OP_MEM) vec_force_disp32 = 1;
+    if (rm->kind == OP_MEM) evex_disp_scale = 16 << (l & 3);
     emit_modrm_op((uint8_t)regf, rm, imm_follow);
-    vec_force_disp32 = 0;
+    evex_disp_scale = 0;
 }
 
 /* Instruction table entry.  aux is the store opcode for VF_MOV and the
@@ -2525,6 +2574,7 @@ struct vec_op {
     uint8_t form;
     uint8_t imm;
     uint8_t evex;
+    uint8_t wq;     /* VEX/EVEX.W: 1 = 64-bit element form (W1) */
 };
 
 enum {
@@ -2544,15 +2594,16 @@ struct shift_op {
     uint8_t grp;   /* 0F 71/72/73 group opcode */
     uint8_t ext;   /* ModRM /ext of the immediate form */
     uint8_t opc;   /* opcode of the variable-count form (0 = none) */
+    uint8_t w;     /* VEX/EVEX.W (1 for the 64-bit element shifts) */
 };
 
 static const struct shift_op vec_shifts[] = {
-    {"psllw", 0x71, 6, 0xF1}, {"pslld", 0x72, 6, 0xF2},
-    {"psllq", 0x73, 6, 0xF3}, {"psrlw", 0x71, 2, 0xD1},
-    {"psrld", 0x72, 2, 0xD2}, {"psrlq", 0x73, 2, 0xD3},
-    {"psraw", 0x71, 4, 0xE1}, {"psrad", 0x72, 4, 0xE2},
-    {"pslldq", 0x73, 7, 0},   {"psrldq", 0x73, 3, 0},
-    {NULL, 0, 0, 0}
+    {"psllw", 0x71, 6, 0xF1, 0}, {"pslld", 0x72, 6, 0xF2, 0},
+    {"psllq", 0x73, 6, 0xF3, 1}, {"psrlw", 0x71, 2, 0xD1, 0},
+    {"psrld", 0x72, 2, 0xD2, 0}, {"psrlq", 0x73, 2, 0xD3, 1},
+    {"psraw", 0x71, 4, 0xE1, 0}, {"psrad", 0x72, 4, 0xE2, 0},
+    {"pslldq", 0x73, 7, 0, 0},   {"psrldq", 0x73, 3, 0, 0},
+    {NULL, 0, 0, 0, 0}
 };
 
 /* Legacy-encoded packed integer / SSSE3 / SHA instructions. */
@@ -2627,6 +2678,14 @@ static const struct vec_op avx_ops[] = {
     {"vpunpckhdq", VPFX_66, VMAP_0F, 0x6A, 0, VF_NDS, 0, 0},
     {"vpunpckhqdq", VPFX_66, VMAP_0F, 0x6D, 0, VF_NDS, 0, 0},
     {"vpshufb", VPFX_66, VMAP_0F38, 0x00, 0, VF_NDS, 0, 0},
+    /* AVX2 variable-count shifts: 0F38 45/46/47, W0 = dword, W1 = qword
+       elements.  Both source operands must have the same vector length:
+       a ymm destination with an xmm count is not encodable. */
+    {"vpsrlvd", VPFX_66, VMAP_0F38, 0x45, 0, VF_NDS, 0, 0, 0},
+    {"vpsrlvq", VPFX_66, VMAP_0F38, 0x45, 0, VF_NDS, 0, 0, 1},
+    {"vpsravd", VPFX_66, VMAP_0F38, 0x46, 0, VF_NDS, 0, 0, 0},
+    {"vpsllvd", VPFX_66, VMAP_0F38, 0x47, 0, VF_NDS, 0, 0, 0},
+    {"vpsllvq", VPFX_66, VMAP_0F38, 0x47, 0, VF_NDS, 0, 0, 1},
     {"vpshufd", VPFX_66, VMAP_0F, 0x70, 0, VF_LDI, 0, 0},
     {"vpshufhw", VPFX_F3, VMAP_0F, 0x70, 0, VF_LDI, 0, 0},
     {"vpshuflw", VPFX_F2, VMAP_0F, 0x70, 0, VF_LDI, 0, 0},
@@ -2671,6 +2730,18 @@ static int vec_ymm(const struct operand *op)
     return vec_reg(op) && op->vec_l;
 }
 
+/* imm8 fields (shift counts, shuffle selectors) hold 0..255: GNU as
+   rejects anything else instead of truncating it. */
+static void imm8_check(const char *mn, const struct operand *op)
+{
+    if (op->expr.has_sym || op->expr.has_sym2 || op->expr.is_local_ref != 0 ||
+        op->expr.is_local_ref2 != 0)
+        die_linef("%s immediate must be a constant", mn);
+    if (op->expr.num < 0 || op->expr.num > 255)
+        die_linef("%s immediate %lld out of range for an 8-bit field", mn,
+                  (long long)op->expr.num);
+}
+
 /* Requires that a vector register/memory source is not a GP register. */
 static int vec_src_ok(const char *mn, const struct operand *op)
 {
@@ -2704,26 +2775,37 @@ static int handle_vec(const char *mn, const struct operand *op, int nop)
                 die_linef("bad %s operand count", mn);
             if (vec_reg(&op[1]) && op[0].kind != OP_IMM) {
                 /* GP/mem -> vector: VEX.128.66.0F.W? 6E (register source)
-                   or VEX.128.F3.0F.WIG 7E (vmovq memory source). */
+                   or VEX.128.F3.0F.WIG 7E (vmovq memory source).  Widths
+                   follow GNU as: vmovq wants a 64-bit GP register, vmovd
+                   promotes a 64-bit register to W=1. */
                 if (op[0].kind != OP_REG && op[0].kind != OP_MEM)
                     die_linef("%s source must be a GP register or memory", mn);
-                if (is_q && op[0].kind == OP_MEM)
-                    vex_emit(VPFX_F3, VMAP_0F, 0, 0, 0, op[1].reg,
-                             &op[0], 0x7E, 0);
-                else
-                    vex_emit(VPFX_66, VMAP_0F, is_q, 0, 0, op[1].reg,
+                if (op[0].kind == OP_REG && op[0].reg_sz == RSZ_64)
+                    vex_emit(VPFX_66, VMAP_0F, 1, 0, 0, op[1].reg,
                              &op[0], 0x6E, 0);
+                else if (is_q) {
+                    if (op[0].kind == OP_MEM)
+                        vex_emit(VPFX_F3, VMAP_0F, 0, 0, 0, op[1].reg,
+                                 &op[0], 0x7E, 0);
+                    else
+                        die_linef("vmovq with a 32-bit GP source (use vmovd)");
+                } else {
+                    vex_emit(VPFX_66, VMAP_0F, 0, 0, 0, op[1].reg,
+                             &op[0], 0x6E, 0);
+                }
                 return 1;
             }
             if (vec_reg(&op[0]) && (op[1].kind == OP_REG || op[1].kind == OP_MEM)) {
                 if (op[1].kind == OP_REG && op[1].is_xmm)
                     die_linef("bad %s destination", mn);
-                if (is_q && op[1].kind == OP_MEM)
+                if (op[1].kind == OP_REG && op[1].reg_sz == RSZ_64)
+                    vex_emit(VPFX_66, VMAP_0F, 1, 0, 0, op[0].reg,
+                             &op[1], 0x7E, 0);
+                else if (is_q && op[1].kind == OP_MEM)
                     vex_emit(VPFX_66, VMAP_0F, 0, 0, 0, op[0].reg,
                              &op[1], 0xD6, 0);
                 else if (is_q)
-                    vex_emit(VPFX_66, VMAP_0F, 1, 0, 0, op[0].reg,
-                             &op[1], 0x7E, 0);
+                    die_linef("vmovq with a 32-bit GP destination (use vmovd)");
                 else
                     vex_emit(VPFX_66, VMAP_0F, 0, 0, 0, op[0].reg,
                              &op[1], 0x7E, 0);
@@ -2739,14 +2821,22 @@ static int handle_vec(const char *mn, const struct operand *op, int nop)
                 die_linef("bad %s operand count", mn);
             if (!vec_reg(&op[2]))
                 die_linef("%s destination must be a vector register", mn);
-            if (vec_reg(&op[0]) && op[0].vec_l != op[2].vec_l)
-                die_linef("%s operands mix xmm and ymm sizes", mn);
             if (vec_reg(&op[1]) && op[1].vec_l != op[2].vec_l)
                 die_linef("%s operands mix xmm and ymm sizes", mn);
             if (op[0].kind == OP_IMM) {
-                /* vpsrld $n, src, dst: ModRM /= ext, vvvv = dst */
-                vex_emit(VPFX_66, VMAP_0F, 0, op[2].vec_l, op[2].reg,
-                         sh->ext, &op[1], sh->grp, 1);
+                /* vpsrld $n, src, dst: ModRM /= ext, vvvv = dst.  GNU as
+                   encodes a memory source through EVEX (62 ...), never
+                   through the VEX.128.66.0F 72 /6 memory form; match it
+                   so the bytes are identical.  EVEX uses W1 for the
+                   64-bit element shifts, while their VEX forms are WIG
+                   and GNU as keeps W=0 to preserve the two-byte VEX. */
+                imm8_check(mn, &op[0]);
+                if (op[1].kind == OP_MEM)
+                    evex_emit(VPFX_66, VMAP_0F, sh->w, op[2].vec_l, op[2].reg,
+                              sh->ext, &op[1], sh->grp, 1);
+                else
+                    vex_emit(VPFX_66, VMAP_0F, 0, op[2].vec_l, op[2].reg,
+                             sh->ext, &op[1], sh->grp, 1);
                 emit_byte((uint8_t)op[0].expr.num);
                 return 1;
             }
@@ -2754,6 +2844,11 @@ static int handle_vec(const char *mn, const struct operand *op, int nop)
                 die_linef("%s needs an immediate count", mn);
             if (!vec_reg(&op[1]))
                 die_linef("%s source must be a vector register", mn);
+            /* The variable-count form takes the count in an xmm register
+               (or memory) even when it shifts ymm data; the VEX form is
+               WIG, so W stays 0. */
+            if (vec_reg(&op[0]) && op[0].vec_l)
+                die_linef("%s count must be an xmm register or memory", mn);
             vec_src_ok(mn, &op[0]);
             vex_emit(VPFX_66, VMAP_0F, 0, op[2].vec_l, op[1].reg,
                      op[2].reg, &op[0], sh->opc, 0);
@@ -2793,13 +2888,14 @@ static int handle_vec(const char *mn, const struct operand *op, int nop)
             if (nop != 2 || !vec_reg(&op[1]))
                 die_linef("%s destination must be a vector register", mn);
             vec_src_ok(mn, &op[0]);
-            vex_emit(e->pfx, e->map, 0, op[1].vec_l, 0, op[1].reg,
+            vex_emit(e->pfx, e->map, e->wq, op[1].vec_l, 0, op[1].reg,
                      &op[0], e->opc, 0);
             return 1;
         case VF_LDI:
             if (nop != 3 || op[0].kind != OP_IMM || !vec_reg(&op[2]))
                 die_linef("bad %s operands", mn);
             vec_src_ok(mn, &op[1]);
+            imm8_check(mn, &op[0]);
             vex_emit(e->pfx, e->map, 0, op[2].vec_l, 0, op[2].reg,
                      &op[1], e->opc, 1);
             emit_byte((uint8_t)op[0].expr.num);
@@ -2816,10 +2912,10 @@ static int handle_vec(const char *mn, const struct operand *op, int nop)
             vec_src_ok(mn, &op[b]);
             vec_same_l(mn, op[b + 2].vec_l, &op[b + 1], &op[b]);
             if (e->evex)
-                evex_emit(e->pfx, e->map, 0, op[b + 2].vec_l,
+                evex_emit(e->pfx, e->map, e->wq, op[b + 2].vec_l,
                           op[b + 1].reg, op[b + 2].reg, &op[b], e->opc, b);
             else
-                vex_emit(e->pfx, e->map, 0, op[b + 2].vec_l,
+                vex_emit(e->pfx, e->map, e->wq, op[b + 2].vec_l,
                          op[b + 1].reg, op[b + 2].reg, &op[b], e->opc, b);
             if (b) emit_byte((uint8_t)op[0].expr.num);
             return 1;
@@ -2828,6 +2924,7 @@ static int handle_vec(const char *mn, const struct operand *op, int nop)
             if (nop != 3 || op[0].kind != OP_IMM || !vec_reg(&op[2]))
                 die_linef("bad %s operands", mn);
             vec_src_ok(mn, &op[1]);
+            imm8_check(mn, &op[0]);
             if (vec_reg(&op[1]) && op[1].vec_l != op[2].vec_l)
                 die_linef("%s operands mix xmm and ymm sizes", mn);
             evex_emit(e->pfx, e->map, 0, op[2].vec_l, op[2].reg, e->aux,
@@ -2839,6 +2936,7 @@ static int handle_vec(const char *mn, const struct operand *op, int nop)
                 die_linef("bad %s operands", mn);
             if (!vec_ymm(&op[1]))
                 die_linef("%s source must be a ymm register", mn);
+            imm8_check(mn, &op[0]);
             if (op[2].kind == OP_REG && (!op[2].is_xmm || op[2].vec_l))
                 die_linef("%s destination must be an xmm register or memory", mn);
             vex_emit(e->pfx, e->map, 0, 1, 0, op[1].reg, &op[2],
@@ -2854,6 +2952,9 @@ static int handle_vec(const char *mn, const struct operand *op, int nop)
                 die_linef("%s source must be a GP register or memory", mn);
             if (op[2].reg_sz != RSZ_32 && op[2].reg_sz != RSZ_64)
                 die_linef("%s destination must be a 32- or 64-bit register", mn);
+            if (op[1].kind == OP_REG && op[1].reg_sz != op[2].reg_sz)
+                die_linef("%s source and destination sizes differ", mn);
+            imm8_check(mn, &op[0]);
             vex_emit(e->pfx, e->map, op[2].reg_sz == RSZ_64 ? 1 : 0, 0,
                      0, op[2].reg, &op[1], e->opc, 1);
             emit_byte((uint8_t)op[0].expr.num);
@@ -2863,6 +2964,19 @@ static int handle_vec(const char *mn, const struct operand *op, int nop)
     }
 
     /* Legacy-encoded forms (no VEX prefix). */
+    /* sha256rnds2 also accepts GNU as' 3-operand form whose first operand
+       must be the implied %xmm0; the encoding is the 2-operand one. */
+    if (strcmp(mn, "sha256rnds2") == 0 && nop == 3) {
+        if (!vec_reg(&op[0]) || op[0].reg != 0 || op[0].vec_l)
+            die_line("sha256rnds2 requires %xmm0 as its first operand");
+        if (!vec_reg(&op[2]))
+            die_line("sha256rnds2 destination must be an xmm register");
+        vec_src_ok(mn, &op[1]);
+        if (vec_ymm(&op[1]) || vec_ymm(&op[2]))
+            die_line("ymm operand needs a VEX instruction");
+        sse_emit(VPFX_NONE, VMAP_0F38, 0xCB, op[2].reg, &op[1], 0);
+        return 1;
+    }
     sh = vec_shift_find(mn);
     if (sh != NULL) {
         if (nop != 2)
@@ -2872,6 +2986,7 @@ static int handle_vec(const char *mn, const struct operand *op, int nop)
         if (vec_ymm(&op[1]) || vec_ymm(&op[0]))
             die_line("ymm operand needs a VEX instruction");
         if (op[0].kind == OP_IMM) {
+            imm8_check(mn, &op[0]);
             sse_emit(VPFX_66, VMAP_0F, sh->grp, sh->ext, &op[1], 1);
             emit_byte((uint8_t)op[0].expr.num);
             return 1;
@@ -2910,6 +3025,7 @@ static int handle_vec(const char *mn, const struct operand *op, int nop)
         if (nop != 3 || op[0].kind != OP_IMM || !vec_reg(&op[2]))
             die_linef("bad %s operands", mn);
         vec_src_ok(mn, &op[1]);
+        imm8_check(mn, &op[0]);
         sse_emit(e->pfx, e->map, e->opc, op[2].reg, &op[1], 1);
         emit_byte((uint8_t)op[0].expr.num);
         return 1;
@@ -2932,7 +3048,9 @@ static int handle_sse(const char *mn, const struct operand *op, int nop)
     if (handle_vec(mn, op, nop)) return 1;
     if (!any_xmm) return 0;
 
-    /* movd/movq GP <-> xmm */
+    /* movd/movq GP <-> xmm.  Widths are checked, not guessed: a 64-bit
+       GP source promotes movd to movq (GNU as does the same), while movq
+       with a 32-bit GP register/destination is an error. */
     if (strcmp(mn, "movd") == 0 || strcmp(mn, "movq") == 0) {
         int is_q = mn[3] == 'q';
         if (nop != 2 || (op[1].kind != OP_REG && op[1].kind != OP_MEM) ||
@@ -2940,24 +3058,39 @@ static int handle_sse(const char *mn, const struct operand *op, int nop)
             die_line("unsupported movd/movq SSE operand combination");
         }
         if (op[1].is_xmm && !op[0].is_xmm) {
-            /* GP/mem -> xmm: 66 [REX.W] 0F 6E */
-            int w = is_q ? 1 : (op[0].kind == OP_REG && op[0].reg_sz == RSZ_64);
-            if (!is_q && op[0].kind == OP_REG && op[0].reg_sz == RSZ_64)
-                die_line("movd with a 64-bit GP source (use movq)");
-            sse_ld(0x66, w, 0x6EU, &op[0], op[1].reg);
+            if (op[0].kind == OP_REG && op[0].reg_sz == RSZ_64) {
+                /* movd/movq %rax, %xmm: 66 REX.W 0F 6E */
+                sse_ld(0x66, 1, 0x6EU, &op[0], op[1].reg);
+                return 1;
+            }
+            if (is_q) {
+                if (op[0].kind == OP_MEM) {
+                    /* movq m64, %xmm: F3 0F 7E (GNU as' choice) */
+                    sse_ld(0xF3, 0, 0x7EU, &op[0], op[1].reg);
+                    return 1;
+                }
+                die_line("movq with a 32-bit GP source (use movd)");
+            }
+            /* movd r32/m32, %xmm: 66 0F 6E */
+            sse_ld(0x66, 0, 0x6EU, &op[0], op[1].reg);
             return 1;
         }
         if (op[0].is_xmm && !op[1].is_xmm) {
             /* xmm -> GP/mem.  0F 7E keeps the xmm in the REG field; a
                64-bit memory store uses the 0F D6 form (W=0), matching
                GNU as. */
-            if (!is_q && op[1].reg_sz == RSZ_64)
-                die_line("movd with a 64-bit GP destination (use movq)");
-            if (is_q && op[1].kind == OP_MEM) {
-                sse_ld(0x66, 0, 0xD6U, &op[1], op[0].reg);
+            if (op[1].kind == OP_REG && op[1].reg_sz == RSZ_64) {
+                sse_ld(0x66, 1, 0x7EU, &op[1], op[0].reg);
                 return 1;
             }
-            sse_ld(0x66, is_q ? 1 : 0, 0x7EU, &op[1], op[0].reg);
+            if (is_q) {
+                if (op[1].kind == OP_MEM) {
+                    sse_ld(0x66, 0, 0xD6U, &op[1], op[0].reg);
+                    return 1;
+                }
+                die_line("movq with a 32-bit GP destination (use movd)");
+            }
+            sse_ld(0x66, 0, 0x7EU, &op[1], op[0].reg);
             return 1;
         }
         die_line("unsupported movd/movq SSE operand combination");
@@ -3339,6 +3472,27 @@ static int try_short_branch(const struct expr_val *ev, int *disp_out,
     return 1;
 }
 
+/* A 64-bit operand whose immediate is encoded in an imm32 field only
+   holds values that fit a sign-extended 32-bit constant; GNU as rejects
+   wider constants instead of truncating them (movq to a register is the
+   exception: it has the movabs imm64 form). */
+static int simm32_out_of_range(enum reg_sz sz, const struct expr_val *e)
+{
+    if (sz != RSZ_64) return 0;
+    if (e->has_sym || e->has_sym2 || e->is_local_ref != 0 ||
+        e->is_local_ref2 != 0)
+        return 0;
+    return e->num < -0x80000000LL || e->num > 0x7FFFFFFFLL;
+}
+
+static void simm32_check(const char *what, enum reg_sz sz,
+                         const struct expr_val *e)
+{
+    if (simm32_out_of_range(sz, e))
+        die_linef("%s immediate does not fit in a sign-extended 32-bit field",
+                  what);
+}
+
 static void encode_alu(uint8_t op_base, uint8_t reg_ext, enum reg_sz sz,
                        const struct operand *src, const struct operand *dst)
 {
@@ -3346,6 +3500,7 @@ static void encode_alu(uint8_t op_base, uint8_t reg_ext, enum reg_sz sz,
     if (src->kind == OP_IMM) {
         int64_t cval = 0;
         int is_const = try_resolve_abs_const(&src->expr, &cval);
+        simm32_check("ALU", sz, &src->expr);
         if (is_const) {
             if (byte_op) cval = (int64_t)(int8_t)(uint8_t)cval;
             else if (sz == RSZ_16) cval = (int64_t)(int16_t)(uint16_t)cval;
@@ -3401,8 +3556,6 @@ static void encode_alu(uint8_t op_base, uint8_t reg_ext, enum reg_sz sz,
 static void encode_mov(enum reg_sz sz, const struct operand *src, const struct operand *dst)
 {
     int byte_op = (sz == RSZ_8);
-    static const uint8_t seg_prefix[6] = { 0x26U, 0x2EU, 0x36U,
-                                           0x3EU, 0x64U, 0x65U };
     /* Accumulator <-> absolute memory uses the short A0..A3 moffs form
        in 16/32-bit modes (GAS does this; kernel boot code relies on it). */
     if (x86_mode() != 64) {
@@ -3418,8 +3571,7 @@ static void encode_mov(enum reg_sz sz, const struct operand *src, const struct o
         }
         if (mem != NULL && !acc->is_xmm) {
             int m = x86_mode();
-            if (mem->special == 1)
-                emit_byte(seg_prefix[mem->special_num & 7]);
+            emit_seg_prefix(mem);
             emit_opsize_prefix(sz);
             uint8_t opc;
             if (byte_op) opc = store ? 0xA2U : 0xA0U;
@@ -3555,9 +3707,8 @@ static void encode_mov(enum reg_sz sz, const struct operand *src, const struct o
         return;
     }
     if (dst->special == 1 && src->kind == OP_IMM) {
-        static const uint8_t segp[6] = { 0x26U, 0x2EU, 0x36U,
-                                         0x3EU, 0x64U, 0x65U };
-        emit_byte(segp[dst->special_num]);
+        simm32_check("mov", sz, &src->expr);
+        emit_seg_prefix(dst);
         if (opt_64 && sz == RSZ_64) emit_rex_if_needed(1, 0, 0, 0, 0);
         emit_byte(byte_op ? 0xC6U : 0xC7U);
         emit_byte(0x04U);
@@ -3583,6 +3734,7 @@ static void encode_mov(enum reg_sz sz, const struct operand *src, const struct o
     }
     if (src->kind == OP_IMM && dst->kind == OP_MEM) {
         int imm_sz = byte_op ? 1 : (sz == RSZ_16 ? 2 : 4);
+        simm32_check("mov", sz, &src->expr);
         emit_prefix_and_rex(sz, 0, dst, byte_op);
         emit_byte(byte_op ? 0xC6U : 0xC7U);
         emit_modrm_op(0, dst, imm_sz);
@@ -6028,12 +6180,8 @@ static int is_st_reg(const struct operand *o)
 
 static void x87_mem_prefix(const struct operand *m, int rexw)
 {
-    static const uint8_t seg_prefix[6] = { 0x26U, 0x2EU, 0x36U,
-                                           0x3EU, 0x64U, 0x65U };
     if (m->kind != OP_MEM) die_line("x87 instruction requires memory operand");
-    if (m->special == 1)
-        emit_byte(seg_prefix[m->special_num & 7]);
-    if (mem_needs_addr_prefix(m)) emit_byte(0x67U);
+    emit_mem_prefixes(m);
     int x = m->has_index ? m->index_reg : 0;
     int b = (m->has_base && !m->is_rip) ? m->base_reg : 0;
     if (rexw || x >= 8 || b >= 8) emit_rex_if_needed(rexw, 0, x, b, 0);
@@ -6334,6 +6482,18 @@ static int handle_x87(const char *mn, const struct operand *op, int nop)
     return 0;
 }
 
+/* A GP register source must be a real general-purpose register of the
+   width the mnemonic suffix (or the destination) selects: control,
+   segment, debug and x87 registers are not encodable here, and GNU as
+   rejects a width mix instead of widening or narrowing silently. */
+static void gp_src_sz_ok(const char *mn, const struct operand *src, enum reg_sz sz)
+{
+    if (src->kind == OP_REG && src->special)
+        die_linef("%s source must be a general-purpose register or memory", mn);
+    if (src->kind == OP_REG && !src->is_xmm && src->reg_sz != sz)
+        die_linef("%s source and destination sizes differ", mn);
+}
+
 static int handle_misc_x86(const char *mn, const struct operand *op, int nop)
 {
     /* bsf / bsr: 0F BC / BD /r */
@@ -6351,7 +6511,9 @@ static int handle_misc_x86(const char *mn, const struct operand *op, int nop)
             }
         }
     }
-    /* tzcnt / lzcnt: F3 [66] [REX.W] 0F BC/BD /r */
+    /* tzcnt / lzcnt: F3 [66] [REX.W] 0F BC/BD /r.
+       The opcode selects the instruction (BC = tzcnt, BD = lzcnt); the
+       mnemonic does not do so by itself. */
     if ((strncmp(mn, "tzcnt", 5) == 0 || strncmp(mn, "lzcnt", 5) == 0) &&
         nop == 2 && op[1].kind == OP_REG && !op[1].is_xmm &&
         !op[1].special && op[0].kind != OP_IMM) {
@@ -6359,9 +6521,10 @@ static int handle_misc_x86(const char *mn, const struct operand *op, int nop)
         if (sfx == '\0' || sfx == 'w' || sfx == 'l' || sfx == 'q') {
             enum reg_sz sz = infer_sz(sfx, &op[1], NULL);
             if (sz != RSZ_8) {
+                gp_src_sz_ok(mn, &op[0], sz);
+                emit_mem_prefixes(&op[0]);
                 emit_opsize_prefix(sz);
                 emit_byte(0xF3U);
-                if (mem_needs_addr_prefix(&op[0])) emit_byte(0x67U);
                 if (x86_mode() == 64) {
                     int x = (op[0].kind == OP_MEM && op[0].has_index)
                                 ? op[0].index_reg : 0;
@@ -6371,7 +6534,7 @@ static int handle_misc_x86(const char *mn, const struct operand *op, int nop)
                     emit_rex_if_needed(sz == RSZ_64, op[1].reg, x, b, 0);
                 }
                 emit_byte(0x0FU);
-                emit_byte(mn[1] == 'z' ? 0xBCU : 0xBDU);
+                emit_byte(strncmp(mn, "tzcnt", 5) == 0 ? 0xBCU : 0xBDU);
                 emit_modrm_op((uint8_t)op[1].reg, &op[0], 0);
                 return 1;
             }
@@ -6384,9 +6547,10 @@ static int handle_misc_x86(const char *mn, const struct operand *op, int nop)
         if (sfx == '\0' || sfx == 'w' || sfx == 'l' || sfx == 'q') {
             enum reg_sz sz = infer_sz(sfx, &op[1], NULL);
             if (sz != RSZ_8 && op[0].kind != OP_IMM) {
+                gp_src_sz_ok(mn, &op[0], sz);
+                emit_mem_prefixes(&op[0]);
                 emit_opsize_prefix(sz);
                 emit_byte(0xF3U);
-                if (mem_needs_addr_prefix(&op[0])) emit_byte(0x67U);
                 if (x86_mode() == 64) {
                     int x = (op[0].kind == OP_MEM && op[0].has_index) ? op[0].index_reg : 0;
                     int b = (op[0].kind == OP_REG) ? op[0].reg :
@@ -6418,8 +6582,8 @@ static int handle_misc_x86(const char *mn, const struct operand *op, int nop)
     if ((strcmp(mn, "invpcid") == 0 || strcmp(mn, "invpcidq") == 0) &&
         nop == 2 && op[0].kind == OP_MEM && op[1].kind == OP_REG &&
         !op[1].is_xmm && !op[1].special) {
+        emit_mem_prefixes(&op[0]);
         emit_byte(0x66U);
-        if (mem_needs_addr_prefix(&op[0])) emit_byte(0x67U);
         if (x86_mode() == 64) {
             int x = op[0].has_index ? op[0].index_reg : 0;
             int b = (op[0].has_base && !op[0].is_rip) ? op[0].base_reg : 0;
@@ -6777,9 +6941,18 @@ static void assemble_insn(const char *mn_raw, char *rest)
     if (strcmp(mn, "rdtscp") == 0 && nop == 0) {
         emit_byte(0x0FU); emit_byte(0x01U); emit_byte(0xF9U); return;
     }
+    /* rdpid: F3 [REX.B] 0F C7 /7.  The destination is a 32-bit GP register
+       in 32-bit mode and a 64-bit one in 64-bit mode (GNU as rejects
+       %eax there); r8-r15 need REX.B. */
     if (strcmp(mn, "rdpid") == 0 && nop == 1 && op[0].kind == OP_REG &&
         !op[0].is_xmm && !op[0].special) {
+        enum reg_sz want = x86_mode() == 64 ? RSZ_64 : RSZ_32;
+        if (op[0].reg_sz != want)
+            die_linef("rdpid destination must be a %d-bit GP register",
+                      want == RSZ_64 ? 64 : 32);
         emit_byte(0xF3U);
+        if (x86_mode() == 64)
+            emit_rex_if_needed(0, 0, 0, op[0].reg, 0);
         emit_byte(0x0FU); emit_byte(0xC7U);
         emit_modrm_op(7, &op[0], 0);
         return;
@@ -6792,6 +6965,7 @@ static void assemble_insn(const char *mn_raw, char *rest)
         for (int i = 0; cx[i].n != NULL; i++) {
             if (strcmp(mn, cx[i].n) == 0 && nop == 1 &&
                 op[0].kind == OP_MEM) {
+                emit_mem_prefixes(&op[0]);
                 if (strcmp(mn, "cmpxchg16b") == 0) {
                     if (x86_mode() == 64) emit_rex_if_needed(1, 0, 0,
                         op[0].has_base ? op[0].base_reg : 0, 0);
@@ -6928,6 +7102,9 @@ static void assemble_insn(const char *mn_raw, char *rest)
         uint8_t opcode = strcmp(mn, "loop") == 0 ? 0xE2U :
                          strcmp(mn, "loope") == 0 ? 0xE1U :
                          strcmp(mn, "loopne") == 0 ? 0xE0U : 0xE3U;
+        /* jecxz counts with cx, so 64-bit code needs the 0x67
+           address-size override; jrcxz counts with rcx (no prefix). */
+        if (strcmp(mn, "jecxz") == 0 && x86_mode() == 64) emit_byte(0x67U);
         emit_byte(opcode);
         if (cur_pass == 2) {
             int tsec = 0;
@@ -6935,6 +7112,8 @@ static void assemble_insn(const char *mn_raw, char *rest)
             int64_t rel;
             if (op[0].expr.is_local_ref != 0 &&
                 resolve_local_ref(&op[0].expr, &tsec, &toff)) {
+                if (tsec != cur_sec)
+                    die_line("loop target not in same section");
                 rel = (int64_t)toff - (int64_t)(secs[cur_sec].len + 1U);
             } else if (op[0].expr.has_sym) {
                 int sidx = -1;
@@ -6952,6 +7131,8 @@ static void assemble_insn(const char *mn_raw, char *rest)
             } else {
                 rel = op[0].expr.num;
             }
+            if (rel < -128 || rel > 127)
+                die_linef("%s target out of range for a rel8 branch", mn);
             emit_byte((uint8_t)(int8_t)rel);
         } else {
             emit_byte(0);
@@ -6966,8 +7147,8 @@ static void assemble_insn(const char *mn_raw, char *rest)
             enum reg_sz psz = strcmp(mn, "lcallw") == 0 ? RSZ_16 :
                               (strcmp(mn, "lcalll") == 0 ? RSZ_32 :
                                (m == 16 ? RSZ_16 : RSZ_32));
+            emit_mem_prefixes(&op[0]);
             emit_opsize_prefix(psz);
-            if (mem_needs_addr_prefix(&op[0])) emit_byte(0x67U);
             if (m == 64 && op[0].has_base && (op[0].base_reg & 8))
                 emit_rex_if_needed(0, 0, op[0].has_index ? op[0].index_reg : 0,
                                    op[0].base_reg, 0);
@@ -6999,8 +7180,8 @@ static void assemble_insn(const char *mn_raw, char *rest)
             enum reg_sz psz = strcmp(mn, "ljmpw") == 0 ? RSZ_16 :
                               (strcmp(mn, "ljmpl") == 0 ? RSZ_32 :
                                (m == 16 ? RSZ_16 : RSZ_32));
+            emit_mem_prefixes(&op[0]);
             emit_opsize_prefix(psz);
-            if (mem_needs_addr_prefix(&op[0])) emit_byte(0x67U);
             if (m == 64 && op[0].has_base && (op[0].base_reg & 8))
                 emit_rex_if_needed(0, 0, op[0].has_index ? op[0].index_reg : 0,
                                    op[0].base_reg, 0);
@@ -7030,9 +7211,7 @@ static void assemble_insn(const char *mn_raw, char *rest)
     /* push / pop */
     if (strncmp(mn, "push", 4) == 0 && nop == 1) {
         if (op[0].special == 1) {
-            static const uint8_t segp[6] = { 0x26U, 0x2EU, 0x36U,
-                                             0x3EU, 0x64U, 0x65U };
-            emit_byte(segp[op[0].special_num]);
+            emit_seg_prefix(&op[0]);
             emit_byte(0xFFU);
             emit_byte(0x34U);   /* /6 mod=00 reg=6 rm=100 (SIB) */
             emit_byte(0x25U);
@@ -7064,6 +7243,7 @@ static void assemble_insn(const char *mn_raw, char *rest)
             else if (sfx == 'q') esz = 64;
             else { int m = x86_mode(); esz = m == 16 ? 16 : (m == 64 ? 64 : 32); }
             enum reg_sz psz = esz == 16 ? RSZ_16 : (esz == 32 ? RSZ_32 : RSZ_64);
+            simm32_check("push", psz, &op[0].expr);
             emit_opsize_prefix(psz);
             if (!op[0].expr.has_sym && !op[0].expr.has_sym2 &&
                 !op[0].expr.is_local_ref && !op[0].expr.is_local_ref2 &&
@@ -7094,9 +7274,7 @@ static void assemble_insn(const char *mn_raw, char *rest)
     }
     if (strncmp(mn, "pop", 3) == 0 && nop == 1) {
         if (op[0].special == 1) {
-            static const uint8_t segp[6] = { 0x26U, 0x2EU, 0x36U,
-                                             0x3EU, 0x64U, 0x65U };
-            emit_byte(segp[op[0].special_num]);
+            emit_seg_prefix(&op[0]);
             emit_byte(0x8FU);
             emit_byte(0x04U);   /* /0 mod=00 reg=0 rm=100 (SIB) */
             emit_byte(0x25U);
@@ -7330,6 +7508,7 @@ static void assemble_insn(const char *mn_raw, char *rest)
         }
         if (op[0].kind == OP_IMM) {
             int imm_sz = byte_op ? 1 : (sz == RSZ_16 ? 2 : 4);
+            simm32_check("test", sz, &op[0].expr);
             emit_prefix_and_rex(sz, 0, &op[1], byte_op);
             if (op[1].kind == OP_REG && !op[1].is_xmm && !op[1].special &&
                 op[1].reg == 0) {
@@ -7354,6 +7533,7 @@ static void assemble_insn(const char *mn_raw, char *rest)
             if (op[0].kind == OP_IMM) {
                 /* imul $imm, %reg: 0x69 imm32 / 0x6B imm8. */
                 int64_t iv = op[0].expr.num;
+                simm32_check("imul", sz, &op[0].expr);
                 if (sz == RSZ_16) iv = (int64_t)(int16_t)(uint16_t)iv;
                 else if (sz == RSZ_32) iv = (int64_t)(int32_t)(uint32_t)iv;
                 emit_prefix_and_rex(sz, op[1].reg, &op[1], 0);
@@ -7376,6 +7556,7 @@ static void assemble_insn(const char *mn_raw, char *rest)
         }
         if (nop == 3 && op[0].kind == OP_IMM && op[2].kind == OP_REG) {
             int64_t iv = op[0].expr.num;
+            simm32_check("imul", sz, &op[0].expr);
             if (sz == RSZ_16) iv = (int64_t)(int16_t)(uint16_t)iv;
             else if (sz == RSZ_32) iv = (int64_t)(int32_t)(uint32_t)iv;
             emit_prefix_and_rex(sz, op[2].reg, &op[1], 0);
@@ -7445,6 +7626,7 @@ static void assemble_insn(const char *mn_raw, char *rest)
         enum reg_sz sz = infer_sz(mn[4], &op[1], NULL);
         int byte_op = sz == RSZ_8;
         if (op[0].kind == OP_IMM) {
+            imm8_check(mn, &op[0]);
             emit_prefix_and_rex(sz, op[1].reg, &op[2], byte_op);
             emit_byte(0x0FU);
             emit_byte(is_left ? 0xA4U : 0xACU);
@@ -7484,6 +7666,7 @@ static void assemble_insn(const char *mn_raw, char *rest)
                 return;
             }
             if (nop == 2 && op[0].kind == OP_IMM) {
+                imm8_check(mn, &op[0]);
                 emit_prefix_and_rex(sz, 0, &op[1], byte_op);
                 if (op[0].expr.num == 1) {
                     emit_byte(byte_op ? 0xD0U : 0xD1U);

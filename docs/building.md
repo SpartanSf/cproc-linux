@@ -130,7 +130,7 @@ Kbuild/Kconfig version checks work.
 ./tests/self-test.sh
 ```
 
-Expected result on the 0.3.5 baseline: `self-test: 112 passed, 0 failed`.
+Expected result on the 0.3.5 baseline: `self-test: 160 passed, 0 failed`.
 The suite needs the host `gcc` (or `CC=<compiler>`) for linking test
 binaries and for the explicit fallback-path checks; `CPROC`, `CPP`, and
 `DRIVER` can override the tested binaries. See [testing.md](testing.md)

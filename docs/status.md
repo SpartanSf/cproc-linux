@@ -16,7 +16,7 @@ All results below were reproduced on 2026-12-17 against the committed
 
 | Check | Command | Result |
 |---|---|---|
-| Self-test suite | `./tests/self-test.sh` | **112 passed, 0 failed** |
+| Self-test suite | `./tests/self-test.sh` | **160 passed, 0 failed** |
 | Upstream cproc golden suite | `(cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)` | **206/206 tests passed** |
 | QBE test suite (native amd64) | `(cd toolchain/qbe && ln -s ../../build/bin/qbe qbe && ./tools/test.sh all)` | **All is fine!** (85 `.ssa` cases) |
 | Linux 7.4-rc7 GCC-free build + boot | `./tools/verify-kernel-7.4.sh` | **683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK`** |

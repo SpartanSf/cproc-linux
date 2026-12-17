@@ -320,8 +320,13 @@ int main(int argc, char **argv) {
         for (uint32_t i = 0; i < e_shnum; i++) {
             if (secs[i].sh_type != SHT_SYMTAB && secs[i].sh_type != SHT_DYNSYM) continue;
             if (secs[i].sh_link >= e_shnum) continue;
+            /* Both tables must lie inside the file: a corrupt sh_size
+               would otherwise walk past the mapped buffer. */
+            if (secs[i].sh_offset > len ||
+                secs[i].sh_size > len - secs[i].sh_offset) continue;
             Sec *str = &secs[secs[i].sh_link];
-            if (str->sh_offset + str->sh_size > len) continue;
+            if (str->sh_offset > len ||
+                str->sh_size > len - str->sh_offset) continue;
             const char *st = (const char *)(d + str->sh_offset);
             size_t esz = secs[i].sh_entsize ? (size_t)secs[i].sh_entsize : (is64 ? 24 : 16);
             size_t n = (size_t)(secs[i].sh_size / esz);

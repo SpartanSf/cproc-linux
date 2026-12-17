@@ -99,7 +99,7 @@ is unsupported, and aggregate `va_arg` is limited.
 
 Static userland links use host GNU `ld`, TLS-using user objects currently
 need host `as`, and SMP, kernel modules, and non-x86_64 targets are not
-validated. The test suites are at 112 self-tests and 206 cproc golden cases.
+validated. The test suites are at 160 self-tests and 206 cproc golden cases.
 
 ## Why bother?
 

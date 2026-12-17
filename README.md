@@ -97,7 +97,7 @@ variables, PGO, and replacement-binutils usage.
 
 | Check | Result |
 |---|---|
-| `tests/self-test.sh` | 112 passed, 0 failed |
+| `tests/self-test.sh` | 160 passed, 0 failed |
 | cproc upstream golden `runtests` | 206/206 passed |
 | QBE `tools/test.sh all` (amd64) | All is fine (85 `.ssa` cases) |
 | GCC-free Linux 7.4-rc7 build + boot | 683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
@@ -161,7 +161,7 @@ toolchain/
   binutils/               x86_64/ELF as, ld, ar, nm, objcopy, readelf replacements
   inc/                    Minimal freestanding headers for the Zehnix guest path
 tools/                    Build/driver/kernel/userland/system scripts and patches
-tests/                    Compiler/driver self-tests (112 assertions)
+tests/                    Compiler/driver self-tests (160 assertions)
 configs/                  Canonical kernel configs (6.12.122 baseline)
 ```
 

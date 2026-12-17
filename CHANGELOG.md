@@ -40,10 +40,49 @@ function leaves no out-of-line body; transitive propagation through a
 forward-declared inline wrapper is not retroactive. None of the verified
 kernel paths rely on those cases.
 
+### Replacement binutils
+
+Review of the host-runnable `as`/`nm`/`objcopy`/`readelf` replacements
+fixed encoding, validation and robustness gaps, all checked byte-for-byte
+against GNU Binutils 2.44:
+
+- `as`: `lzcnt` now uses 0F BD (it was encoded as `tzcnt`); VEX
+  immediate shifts with a memory source are encoded as GNU as does
+  (EVEX), with the correct W bit per form; AVX2 variable shifts
+  (`vpsllvd`/`vpsllvq`/`vpsrlvd`/`vpsrlvq`/`vpsravd`) added, including the
+  ymm form whose count is an xmm register; `rdpid` requires a 64-bit GP
+  destination and sets REX.B for r8–r15; `movd`/`movq`/`vmovd`/`vmovq`
+  widths are validated (a 64-bit GP source still promotes `movd`, `movq`
+  with a 32-bit GP register is an error) and `movq` from memory uses
+  GNU's F3 0F 7E form; `rorx` operand widths must agree;
+  `sha256rnds2` accepts GNU's 3-operand form; `jecxz` emits the 0x67
+  override in 64-bit code and rel8 targets are range-checked; immediates
+  outside a sign-extended imm32 field and shift counts outside imm8 are
+  rejected instead of truncated; `.if`/`.set`/`.rept` accept `0b[01]+`
+  and reject bad digits. Segment overrides are now emitted (first, in
+  GNU's prefix order) by every memory encoder — SSE, VEX, EVEX, tzcnt/
+  lzcnt/popcnt, invpcid, cmpxchg8b/16b, x87 and the far-pointer forms.
+- `nm`: `--size-sort` sorts by size and shows the size in the value
+  column (GNU behaviour) instead of toggling `--print-size`; `-r` also
+  reverses numeric order; `-t` no longer walks past the option string
+  (which corrupted argv parsing).
+- `objcopy`: `--dump-section` of a missing section is diagnosed like GNU;
+  `--prefix-symbols` only touches `.symtab`, leaving `.dynsym`/`.dynstr`/
+  `.dynamic` (exported names, SONAME, dlsym) intact; the rebuild
+  bounds-checks both tables and sizes the new string table by the exact
+  per-symbol sum (duplicate `st_name` overflow); `--wildcard -R` uses a
+  real glob matcher with `?`/`[...]` and leading `!` negation, so
+  `-R '.rel*' -R '!.rel*.dyn'` keeps `.rela.dyn`.
+- `readelf`: `-s` bounds-checks both the symbol table and its string
+  table.
+
 ### Tests and verification
 
-- Self-tests: **112 passed, 0 failed** (new `inline_asm_const`,
-  `inline_asm_nonconst` negative case).
+- Self-tests: **160 passed, 0 failed** (new `inline_asm_const`,
+  `inline_asm_nonconst` negative case; new `asm_fix_enc.s` byte-for-byte
+  encoding checks against GNU as, ~30 rejected-form checks, `nm
+  --size-sort`, `objcopy --dump-section`/`--prefix-symbols`/`--wildcard`
+  end-to-end tests and corrupt-ELF fixtures under AddressSanitizer).
 - cproc golden: **206/206**; QBE suite all fine.
 - Linux 6.12.122: unpatched, 681 cproc ok (630 + 51), 0 gcc fallback,
   30 s, boot OK, `bzImage` 1,303,552 bytes.

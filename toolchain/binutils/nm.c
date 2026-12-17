@@ -113,6 +113,8 @@ static uint8_t *read_file(const char *path, size_t *len) {
 struct opts {
     int numeric, size, undef_only, defined_only, no_sort, reverse, extern_only;
     int dynsym, print_filename, radix; /* radix: 16, 10, 8 */
+    int sort_size; /* --size-sort: sort by size; the size takes the value
+                      column unless --print-size adds the second one */
 };
 
 struct sym {
@@ -126,9 +128,16 @@ struct sym {
 static int sym_cmp(const void *a, const void *b, const struct opts *o) {
     const struct sym *x = a, *y = b;
     if (!o->no_sort) {
+        if (o->sort_size) {
+            /* --size-sort: ascending by size, ties broken by name. */
+            if (x->size < y->size) return o->reverse ? 1 : -1;
+            if (x->size > y->size) return o->reverse ? -1 : 1;
+            int c = strcoll(x->name, y->name);
+            return o->reverse ? -c : c;
+        }
         if (o->numeric) {
-            if (x->value < y->value) return -1;
-            if (x->value > y->value) return 1;
+            if (x->value < y->value) return o->reverse ? 1 : -1;
+            if (x->value > y->value) return o->reverse ? -1 : 1;
         }
         int c = strcoll(x->name, y->name);
         if (c != 0) return o->reverse ? -c : c;
@@ -147,18 +156,21 @@ static int is_elf(const uint8_t *d, size_t len) {
 
 static void print_one(const struct sym *s, const struct opts *o, int width) {
     char vbuf[32] = "";
+    /* --size-sort shows the size in the value column (GNU nm does the
+       same) unless --print-size adds the second column. */
+    uint64_t shown = (o->sort_size && !o->size) ? s->size : s->value;
     if (s->typechar == 'U' || s->typechar == 'w' || s->typechar == 'v') {
         /* undefined prints blank address column */
-    } else if (o->radix == 10) snprintf(vbuf, sizeof vbuf, "%llu", (unsigned long long)s->value);
-    else if (o->radix == 8) snprintf(vbuf, sizeof vbuf, "%llo", (unsigned long long)s->value);
-    else snprintf(vbuf, sizeof vbuf, "%0*llx", width, (unsigned long long)s->value);
+    } else if (o->radix == 10) snprintf(vbuf, sizeof vbuf, "%0*llu", width, (unsigned long long)shown);
+    else if (o->radix == 8) snprintf(vbuf, sizeof vbuf, "%0*llo", width, (unsigned long long)shown);
+    else snprintf(vbuf, sizeof vbuf, "%0*llx", width, (unsigned long long)shown);
 
     if (vbuf[0]) printf("%-*s", width, vbuf);
     else printf("%*s", width, "");
     if (o->size && s->size != 0 && !(s->typechar == 'U' || s->typechar == 'w' || s->typechar == 'v')) {
         char sbuf[32];
-        if (o->radix == 10) snprintf(sbuf, sizeof sbuf, "%llu", (unsigned long long)s->size);
-        else if (o->radix == 8) snprintf(sbuf, sizeof sbuf, "%llo", (unsigned long long)s->size);
+        if (o->radix == 10) snprintf(sbuf, sizeof sbuf, "%0*llu", width, (unsigned long long)s->size);
+        else if (o->radix == 8) snprintf(sbuf, sizeof sbuf, "%0*llo", width, (unsigned long long)s->size);
         else snprintf(sbuf, sizeof sbuf, "%0*llx", width, (unsigned long long)s->size);
         printf(" %s", sbuf);
     }
@@ -241,6 +253,9 @@ static int nm_elf(const char *label, const uint8_t *d, size_t len, const struct 
             int undef = (st_shndx == SHN_UNDEF);
             if (o->undef_only && !undef) continue;
             if (o->defined_only && undef) continue;
+            /* --size-sort hides symbols without a size (undefined ones
+               and zero-sized aliases), matching GNU nm. */
+            if (o->sort_size && st_size == 0) continue;
             char tc;
             int cls = bind == STB_WEAK ? 2 : (bind == STB_GNU_UNIQUE ? 3 : (bind == STB_LOCAL ? 0 : 1));
             if (undef) {
@@ -449,7 +464,7 @@ int main(int argc, char **argv) {
         if (!endopts && a[0] == '-' && a[1] != '\0') {
             if (strcmp(a, "--") == 0) { endopts = 1; continue; }
             if (strcmp(a, "--numeric-sort") == 0) { o.numeric = 1; continue; }
-            if (strcmp(a, "--size-sort") == 0) { o.size = 1; continue; }
+            if (strcmp(a, "--size-sort") == 0) { o.sort_size = 1; continue; }
             if (strcmp(a, "--undefined-only") == 0) { o.undef_only = 1; continue; }
             if (strcmp(a, "--defined-only") == 0) { o.defined_only = 1; continue; }
             if (strcmp(a, "--extern-only") == 0) { o.extern_only = 1; continue; }
@@ -477,7 +492,10 @@ int main(int argc, char **argv) {
                 case 't': {
                     const char *r = p[1] ? p + 1 : (i + 1 < argc ? argv[++i] : "x");
                     o.radix = (r[0] == 'd') ? 10 : (r[0] == 'o' ? 8 : 16);
-                    while (*p) p++;
+                    /* Jump to the last character so the enclosing for()
+                       advances onto the terminator and stops; walking past
+                       it reads neighbouring argv bytes. */
+                    p += strlen(p) - 1;
                     break;
                 }
                 case 'C': case 'l': case 'a': case 'P': break;
