@@ -97,6 +97,107 @@ compiler identity expected by Linux Kbuild. See
 [docs/building.md](docs/building.md) for prerequisites, environment
 variables, PGO, and replacement-binutils usage.
 
+## Compiling Linux with Cproc-Linux
+
+Cproc-Linux compiles the kernel's target C, its native host tools, and
+assembly with cproc/QBE plus the replacement `as`/`ld`. A host C compiler is
+needed only once to bootstrap the compiler and binutils binaries themselves
+(and to build Kbuild's Kconfig host tools); it is not used for kernel C.
+
+### Recommended: one-command build + boot
+
+After building the toolchain and binutils:
+
+```sh
+./tools/verify-kernel-7.4.sh     # Linux 7.4-rc7
+./tools/verify-kernel.sh         # Linux 6.12.122 LTS
+```
+
+Each verifier:
+
+1. downloads the pinned kernel tarball into `build/src/` and verifies its
+   SHA-256;
+2. extracts a fresh tree, applies the baseline config, and runs
+   `olddefconfig` (the 7.4 script also disables `CONFIG_CRC_OPTIMIZATIONS`,
+   which the current cproc/QBE path does not build);
+3. builds with `CC=HOSTCC=tools/cc-cproc`, failing fake
+   `gcc`/`cc`/`g++`/`clang` wrappers in `PATH`, and
+   `CPROC_GCC=/bin/false`;
+4. requires a per-file compile record with zero errors and zero
+   fallbacks, builds a static smoke initramfs, and boots it in QEMU.
+
+The image is left at
+`build/src/linux-7.4-rc7/arch/x86/boot/bzImage` (or the 6.12 path) and the
+run summary at `build/linux74-work/verify-kernel-7.4-summary.txt` (or
+`build/kernel-verify-summary.txt`).
+
+### Manual build of a Linux tree
+
+The tested manual path is Linux 6.12.x. Linux 7.4-rc7 needs the Kconfig
+GCC-version probe spoofed, which `tools/verify-kernel-7.4.sh` handles; use
+that script for 7.4 rather than this manual path.
+
+```sh
+# 0. Build the host toolchain and replacement binutils once
+./tools/build-toolchain.sh
+./tools/build-binutils.sh
+
+# 1. Get a tree and start from the baseline configuration
+tar -xJf build/src/linux-6.12.122.tar.xz -C build/src
+KERNEL=$PWD/build/src/linux-6.12.122
+make -C "$KERNEL" ARCH=x86_64 mrproper
+cp configs/boot-cproc.config "$KERNEL/.config"
+
+# 2. Configure and build with the GCC-free driver
+./tools/build-kernel.sh "$KERNEL" olddefconfig bzImage
+
+# Result:
+ls -l "$KERNEL/arch/x86/boot/bzImage" "$KERNEL/vmlinux"
+```
+
+`tools/build-kernel.sh` passes `ARCH=x86_64`, `CC=HOSTCC=$PWD/tools/cc-cproc`,
+`LD=$PWD/build/binutils/bin/ld`, the replacement
+`AR/NM/OBJCOPY/READELF`, and the replacement `as` through `CPROC_AS`. It
+passes `HOSTCFLAGS=-D__GNUC__=4 -D__GNUC_MINOR__=2
+-D__GNUC_PATCHLEVEL__=0` for the glibc host-tool header view and defaults
+`CPROC_GCC=/bin/false`, so an accidental fallback fails loudly. Override
+`JOBS` for parallelism and `HOSTCFLAGS` only if you know the host headers
+need it.
+
+No kernel source patch is applied for the verified trees. The compatibility
+patch files under `tools/patches/kernel-*.patch` are empty slots for future
+issues.
+
+### Boot the kernel you built
+
+The quickest boot test uses the project's static smoke initramfs:
+
+```sh
+LINUX_SRC="$KERNEL" ./tools/mk-initramfs.sh
+./tools/boot-qemu.sh "$KERNEL/arch/x86/boot/bzImage" mykernel 90
+```
+
+The harness writes `build/boot-mykernel.log` and `.rc`, and succeeds when
+the serial log contains `CPROC_BOOT: RESULT OK`. To boot the full
+cproc-built BusyBox userland instead, build `musl`/BusyBox/system as in the
+quick start and use `tools/verify-system.sh`, or pass `cproc.mode=interactive`
+on the QEMU command line for a shell.
+
+### Kernel build notes
+
+- The shipped configuration is deliberately small: x86_64, single CPU,
+  no loadable modules, no networking. SMP, modules, and other architectures
+  are not validated.
+- Other kernel versions may need new config symbols, compiler features, or
+  build-script adjustments. The verified targets are Linux 6.12.122 and
+  7.4-rc7.
+- 7.4-rc7 currently produces non-fatal `objtool`/modpost warnings; the
+  kernel links and boots, but warning-clean codegen is still work in
+  progress.
+- The build is GCC-free, not bootstrap-free: cproc/QBE/cpp/binutils and
+  Kbuild host tools are compiled by the host C compiler selected with
+  `HOSTCC`.
+
 ## Verification at a glance
 
 | Check | Result |
