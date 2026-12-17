@@ -4,8 +4,8 @@
 **Compiler identity:** `cproc-linux 0.3.6 (x86_64-linux-gnu) [cproc + QBE]`
 **Supported host/target:** x86_64 Linux host building x86_64 Linux systems
 
-0.3.6 extends the 0.2.0 kernel-only toolchain into a complete GCC-free
-Linux system: Linux 7.4-rc7 and 6.12.122 kernels, a static musl libc, and
+0.3.6 extends the 0.2.0 kernel-only toolchain into a complete
+cproc-built Linux system: Linux 7.4-rc7 and 6.12.122 kernels, a static musl libc, and
 a static BusyBox, all compiled with cproc/QBE, booting to a BusyBox shell
 in QEMU.
 
@@ -19,8 +19,8 @@ All results below were reproduced on 2026-12-17 against the committed
 | Self-test suite | `./tests/self-test.sh` | **205 passed, 0 failed** |
 | Upstream cproc golden suite | `(cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)` | **213/213 tests passed** |
 | QBE test suite (native amd64) | `(cd toolchain/qbe && ln -sf ../../build/bin/qbe qbe && ./tools/test.sh all)` | **All is fine!** (93 `.ssa` cases) |
-| Linux 7.4-rc7 GCC-free build + boot | `./tools/verify-kernel-7.4.sh` | **683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK`** |
-| Linux 6.12.122 GCC-free build + boot | `./tools/verify-kernel.sh` | **681 cproc ok (630 target + 51 host-tool), 0 gcc fallback, `CPROC_BOOT: RESULT OK`** |
+| Linux 7.4-rc7 cproc-built build + boot | `./tools/verify-kernel-7.4.sh` | **683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK`** |
+| Linux 6.12.122 cproc-built build + boot | `./tools/verify-kernel.sh` | **681 cproc ok (630 target + 51 host-tool), 0 gcc fallback, `CPROC_BOOT: RESULT OK`** |
 | cproc-built static musl | `./tools/build-musl.sh` + `./tools/verify-musl.sh` | **PASS**: libc.a/crt, 218 headers; 7/7 `tests/musl` tests |
 | cproc-built BusyBox | `./tools/build-busybox.sh` | **PASS**: 61 applets, 433,112-byte static ELF |
 | Full cproc system boot | `./tools/verify-system.sh` | **PASS**: Linux 7.4-rc7 + cproc musl + cproc BusyBox, `CPROC_SYSTEM: RESULT OK` |
@@ -128,7 +128,7 @@ musl: `libc.a` ~2.6 MB, 1,280 objects, 218 headers, plus `crt1.o`,
   compiles cproc/QBE/cpp/`cc-cproc` with `HOSTCC`/`CC` (default `gcc`);
   `tools/build-binutils.sh` compiles the replacement binutils;
   `tools/mk-initramfs.sh` and BusyBox's Kconfig use host tools. The
-  *system C code* is GCC-free, but the toolchain itself is
+  *system C code* invokes no GCC/Clang, but the toolchain itself is
   host-bootstrapped in 0.3.6.
 - **Kbuild/GCC/binutils identity is a compatibility shim.** `cc-cproc`
   reports `-dumpversion` `5.1.0` and GCC-style macros to Kbuild; the
@@ -142,7 +142,7 @@ musl: `libc.a` ~2.6 MB, 1,280 objects, 218 headers, plus `crt1.o`,
 - **Self-test harness uses host GCC.** `tests/self-test.sh` links test
   binaries with `CC` (default `gcc`), uses host object tools, and tests the
   explicit fallback path. Passing self-tests do not by themselves prove a
-  GCC-free build; use the kernel/system verifiers.
+  cproc-built kernel; use the kernel/system verifiers.
 - **No source trees are bundled.** Linux (GPL-2.0), musl (MIT), and BusyBox
   (GPL-2.0) are downloaded by the scripts and patched locally; their
   licenses are not changed by this project.

@@ -1,6 +1,6 @@
-# I built a Linux system without GCC or Clang
+# A small C toolchain that builds and boots Linux
 
-*Announcement for the 0.3.6 release. Numbers are from the committed
+*Cproc-Linux 0.3.6 announcement. Numbers are from the committed
 verification scripts on a 16-core x86_64 host, December 2026. The same
 verifiers are wired into the CI workflows for a fresh checkout, and the
 no-compiler container demo builds both kernels without a compiler in the
@@ -40,8 +40,9 @@ You can reproduce the whole thing from a clean checkout:
 Compiling the Linux kernel is a stress test for a C compiler. It exercises
 inline assembly, unusual attributes, constant-expression evaluation, large
 translation units, linker scripts, and a lot of GNU/C extensions. Doing it
-without GCC or Clang means the compiler, assembler, linker, and libc all
-have to line up on the same ABI and the same kernel expectations.
+with an independent compiler stack means cproc, QBE, the assembler, the
+linker, and libc all have to line up on the same ABI and the same kernel
+expectations — without borrowing GCC's or Clang's implementation.
 
 Doing it *and then booting a userland built the same way* is the part that
 makes it a system rather than a demo. The BusyBox shell in the QEMU serial
@@ -110,21 +111,28 @@ validated. The test suites are at 205 self-tests, 213 cproc golden cases,
 kernels — 6.12.122 LTS and 7.4-rc7 — build from unmodified tarballs and
 boot to `CPROC_BOOT: RESULT OK`.
 
-## Why bother?
+## Why compiler and kernel people might care
 
-Three reasons.
+1. **It is an independent implementation of the kernel's compiler
+   contract.** GCC and Clang share a long history and many assumptions;
+   cproc/QBE does not. Building unmodified 7.4 and 6.12 is differential
+   testing at system scale: the 7.4 work alone found QBE
+   instruction-selection bugs, cproc initializer/alignment bugs, and
+   inline-asm constant-folding gaps that the smaller suites missed. Bugs
+   found here are usually real portability bugs, not cproc-only quirks.
 
-1. **A smaller trusted computing base.** A compiler and binutils you can
-   read is a different proposition from a multi-million-line GCC/LLVM
-   toolchain, especially if the goal is eventually bootstrapping from a
-   tiny seed.
-2. **A kernel/compiler testbed.** Building the newest kernel every release
-   finds real compiler bugs quickly. The 7.4 work alone surfaced QBE
-   instruction-selection and cproc initializer/alignment bugs that the
-   smaller test suites did not.
-3. **It is a good demo.** A booting system is more convincing than a
-   benchmark. You can watch the kernel print its version with
-   `[cproc + QBE]` in the banner and then get a shell.
+2. **The whole stack is small enough to modify.** Compiler, assembler,
+   linker, preprocessor, libc, and a minimal userland live in one
+   repository and build in seconds to minutes. You can change codegen,
+   add instrumentation, experiment with a kernel-facing ABI, or replace a
+   layer without rebuilding LLVM or carrying a GCC patch queue. That makes
+   it a practical testbed for compiler/kernel co-design, not just a
+   boot demo.
+
+3. **It is a credible small-TCB path.** The trusted computing base is
+   orders of magnitude smaller than GCC/LLVM and is readable end to end.
+   It is not a production compiler yet, but it is a concrete route toward
+   auditable, reproducible, and eventually self-hosted Linux builds.
 
 ## What's next
 

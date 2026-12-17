@@ -2,7 +2,7 @@
 
 ![Cproc-Linux](assets/wordmark.svg)
 
-**A GCC-free Linux system built on cproc + QBE — unmodified Linux 7.4-rc7 or 6.12.122, cproc-built musl libc, and cproc-built BusyBox, booting to a shell in QEMU.**
+**A compact, self-contained C toolchain and Linux system built on cproc + QBE — unmodified Linux 7.4-rc7 or 6.12.122, cproc-built musl libc, and cproc-built BusyBox, booting to a shell in QEMU.**
 
 Cproc-Linux is a C compiler and Linux toolchain fork built on
 [cproc](https://git.sr.ht/~mcf/cproc) and [QBE](https://c9x.me/compile/),
@@ -62,7 +62,7 @@ used to compile the kernel, musl, or BusyBox C code in the paths below.
 # 3. Run the compiler/driver self-tests
 ./tests/self-test.sh
 
-# 4. Reproduce a GCC-free kernel build + QEMU boot
+# 4. Reproduce a cproc-built kernel + QEMU boot
 ./tools/verify-kernel-7.4.sh      # Linux 7.4-rc7, downloads + verifies
 ./tools/verify-kernel.sh          # Linux 6.12.122 LTS
 
@@ -170,7 +170,7 @@ KERNEL=$PWD/build/src/linux-6.12.122
 make -C "$KERNEL" ARCH=x86_64 mrproper
 cp configs/boot-cproc.config "$KERNEL/.config"
 
-# 2. Configure and build with the GCC-free driver
+# 2. Configure and build with the cproc driver
 ./tools/build-kernel.sh "$KERNEL" olddefconfig bzImage
 
 # Result:
@@ -216,7 +216,7 @@ on the QEMU command line for a shell.
 - 7.4-rc7 currently produces non-fatal `objtool`/modpost warnings; the
   kernel links and boots, but warning-clean codegen is still work in
   progress.
-- The build is GCC-free, not bootstrap-free: cproc/QBE/cpp/binutils and
+- The build invokes no GCC/Clang for kernel or userland C, but is not bootstrap-free: cproc/QBE/cpp/binutils and
   Kbuild host tools are compiled by the host C compiler selected with
   `HOSTCC`.
 
@@ -227,8 +227,8 @@ on the QEMU command line for a shell.
 | `tests/self-test.sh` | 205 passed, 0 failed |
 | cproc upstream golden `runtests` | 213/213 passed |
 | QBE `tools/test.sh all` (amd64) | All is fine (93 `.ssa` cases) |
-| GCC-free Linux 7.4-rc7 build + boot | 683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
-| GCC-free Linux 6.12.122 build + boot | 681 cproc ok (630 + 51), 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
+| cproc-built Linux 7.4-rc7 build + boot | 683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
+| cproc-built Linux 6.12.122 build + boot | 681 cproc ok (630 + 51), 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
 | cproc-built musl | static `libc.a` + crt; `tests/musl` 7/7 (args/env, malloc, stdio, qsort, file I/O, stat, errno, setjmp, fork/exec, pthread, TLS) |
 | cproc-built BusyBox | 61 applets, 433,112-byte static ELF, ash/applet smoke tests pass |
 | Full cproc system boot | Linux 7.4-rc7 + cproc musl + cproc BusyBox: `CPROC_SYSTEM: RESULT OK` |
@@ -303,7 +303,7 @@ configs/                  Canonical kernel configs (6.12.122 baseline)
 
 - `build-toolchain.sh`, `build-binutils.sh` — bootstrap the host toolchain.
 - `verify-kernel.sh`, `verify-kernel-7.4.sh` — download, build, and boot
-  unmodified Linux 6.12.122 / 7.4-rc7 with the GCC-free path.
+  unmodified Linux 6.12.122 / 7.4-rc7 with the cproc toolchain.
 - `fetch-verified.sh` — SHA-256-checked release download helper.
 - `build-musl.sh`, `musl-cc`, `verify-musl.sh` — build static musl with
   cproc and compile/run the `tests/musl` userland suite.
@@ -323,7 +323,7 @@ kernel outputs, musl/BusyBox, initramfs, boot logs) and the generated
 
 - [DEMO.md](DEMO.md) — container demo, CI, and release-script pointers.
 - [docs/architecture.md](docs/architecture.md) — pipeline, components, and
-  the GCC-free kernel/userland paths.
+  the kernel and userland build paths.
 - [docs/building.md](docs/building.md) — building the toolchain, musl,
   BusyBox, kernels, initramfs, and boot tests.
 - [docs/testing.md](docs/testing.md) — self-tests, upstream suites, and the
