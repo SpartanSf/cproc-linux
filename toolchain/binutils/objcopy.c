@@ -97,6 +97,54 @@ static int streq_list(char **list, int n, const char *s) {
     return 0;
 }
 
+/* fnmatch(3)-style matcher used by --wildcard -R patterns: '*' and '?'
+   with full backtracking, plus bracket expressions and '!'/'^' negation.
+   A leading '!' on the whole pattern is handled by the caller (it means
+   "keep the sections that match the rest of the pattern"). */
+static int glob_match(const char *pat, const char *str) {
+    const char *star_pat = NULL, *star_str = NULL;
+    while (*str) {
+        if (*pat == '*') {
+            while (*pat == '*') pat++;
+            star_pat = pat;
+            star_str = str;
+            if (*pat == '\0') return 1;
+            continue;
+        }
+        if (*pat == '?') { pat++; str++; continue; }
+        if (*pat == '[') {
+            const char *q = pat + 1;
+            int neg = 0, matched = 0, first = 1;
+            if (*q == '!' || *q == '^') { neg = 1; q++; }
+            while (*q && (*q != ']' || first)) {
+                unsigned char lo, hi;
+                first = 0;
+                if (*q == '\\' && q[1]) q++;
+                lo = (unsigned char)*q++;
+                hi = lo;
+                if (*q == '-' && q[1] && q[1] != ']') { q++; hi = (unsigned char)*q++; }
+                if ((unsigned char)*str >= lo && (unsigned char)*str <= hi) matched = 1;
+            }
+            if (*q == ']') q++;
+            if (matched == neg) goto backtrack;
+            pat = q;
+            str++;
+            continue;
+        }
+        if (*pat == '\\' && pat[1]) pat++;
+        if (*pat != *str) goto backtrack;
+        pat++;
+        str++;
+        continue;
+backtrack:
+        if (star_pat == NULL) return 0;
+        pat = star_pat;
+        str = ++star_str;
+    }
+    while (*pat == '*') pat++;
+    return *pat == '\0';
+}
+
 static int match_prefix(const char *name, const char *pat) {
     size_t n = strlen(pat);
     return strncmp(name, pat, n) == 0;
@@ -300,40 +348,79 @@ int main(int argc, char **argv) {
     }
     /* --dump-section name=file */
     for (int di = 0; di < ndumps; di++) {
+        int dumped = 0;
         for (uint32_t i = 1; i < e_shnum; i++) {
             if (!secs[i].name || strcmp(secs[i].name, dumps_name[di]) != 0)
                 continue;
             size_t sz = (size_t)secs[i].sh_size;
             uint8_t *buf = sz ? xcalloc(sz, 1) : NULL;
             if (secs[i].sh_type != SHT_NOBITS && sz) {
-                if (secs[i].sh_offset + sz > inlen) die("section data out of range");
+                if (secs[i].sh_offset > inlen ||
+                    sz > inlen - secs[i].sh_offset)
+                    die("section data out of range");
                 memcpy(buf, in + secs[i].sh_offset, sz);
             }
             if (write_file(dumps_path[di], buf ? buf : (const uint8_t *)"", sz, 0644) != 0)
                 die("cannot write dump-section output");
             free(buf);
+            dumped = 1;
             break;
         }
+        /* GNU objcopy reports a missing section but carries on with the
+           copy (it does not fail the run). */
+        if (!dumped)
+            fprintf(stderr, "objcopy: %s: can't dump section '%s' - it does not exist\n",
+                    inpath, dumps_name[di]);
     }
-    /* --prefix-symbols: rewrite every non-empty symbol name with prefix,
-       rebuilding the linked string table and symbol-name offsets. */
+    /* --prefix-symbols: rewrite every non-empty name in .symtab with the
+       prefix, rebuilding the linked .strtab and the symbol name offsets.
+       GNU objcopy leaves the dynamic symbol table (.dynsym/.dynstr) and
+       the dynamic section alone, so a shared object keeps its exported
+       names and its SONAME. */
     if (prefix_syms && !out_binary) {
         size_t plen = strlen(prefix_syms);
         for (uint32_t i = 1; i < e_shnum; i++) {
             Sec *sym = &secs[i];
-            if (sym->sh_type != SHT_SYMTAB && sym->sh_type != SHT_DYNSYM)
-                continue;
+            if (sym->sh_type != SHT_SYMTAB) continue;
             if (sym->sh_link >= e_shnum) continue;
             Sec *str = &secs[sym->sh_link];
             if (str->sh_type != SHT_STRTAB) continue;
             size_t esz = sym->sh_entsize ? (size_t)sym->sh_entsize
                                          : (is64 ? 24 : 16);
+            if (esz < (is64 ? 24U : 16U)) continue;
+            /* Every offset used below must lie inside the file. */
+            if (sym->sh_offset > inlen ||
+                (size_t)sym->sh_size > inlen - (size_t)sym->sh_offset) {
+                fprintf(stderr, "objcopy: %s: symbol table out of range\n",
+                        inpath);
+                return 1;
+            }
+            if (str->sh_offset > inlen ||
+                (size_t)str->sh_size > inlen - (size_t)str->sh_offset) {
+                fprintf(stderr, "objcopy: %s: symbol string table out of range\n",
+                        inpath);
+                return 1;
+            }
             size_t nsym = (size_t)(sym->sh_size / esz);
             const char *oldstr = (const char *)(in + str->sh_offset);
             size_t oldsz = (size_t)str->sh_size;
-            size_t cap = oldsz + nsym * (plen + 1U) + 2U;
-            uint8_t *nstr = xcalloc(cap, 1);
-            size_t nlen = 1; /* leading NUL */
+            /* Exact size first: duplicate st_name offsets each get their
+               own copy, so a capacity guess can be too small. */
+            size_t need = 1; /* leading NUL */
+            for (size_t k = 0; k < nsym; k++) {
+                const uint8_t *sp = (const uint8_t *)in + sym->sh_offset +
+                                    k * esz;
+                uint32_t oldoff = le32(sp);
+                if (oldoff == 0 || oldoff >= oldsz) continue;
+                const char *oname = oldstr + oldoff;
+                const char *z = memchr(oname, 0, oldsz - oldoff);
+                if (!z) continue;
+                size_t nl = (size_t)(z - oname);
+                if (nl == 0) continue;
+                need += plen + nl + 1U;
+            }
+            uint8_t *nstr = xcalloc(need, 1);
+            size_t nlen = 1;
             uint8_t *nsyms = xmalloc((size_t)sym->sh_size);
             memcpy(nsyms, in + sym->sh_offset, (size_t)sym->sh_size);
             for (size_t k = 0; k < nsym; k++) {
@@ -341,8 +428,7 @@ int main(int argc, char **argv) {
                 uint32_t oldoff = le32(sp);
                 if (oldoff == 0 || oldoff >= oldsz) continue;
                 const char *oname = oldstr + oldoff;
-                size_t max = oldsz - oldoff;
-                const char *z = memchr(oname, 0, max);
+                const char *z = memchr(oname, 0, oldsz - oldoff);
                 if (!z) continue;
                 size_t nl = (size_t)(z - oname);
                 if (nl == 0) continue;
@@ -361,29 +447,22 @@ int main(int argc, char **argv) {
         Sec *s = &secs[i];
         if (i == 0) { s->keep = 1; continue; }
         if (i == e_shstrndx) continue;
-        if (streq_list(removes, nremoves, s->name)) s->keep = 0;
-        else if (wildcard) {
+        if (wildcard) {
+            /* With -w every pattern is a glob; a pattern starting with
+               '!' vetoes removal, so `-R '.rel*' -R '!.rel*.dyn'` keeps
+               .rela.dyn while dropping .rela.plt and friends. */
+            int hit = 0, veto = 0;
             for (int ri = 0; ri < nremoves; ri++) {
                 const char *pat = removes[ri];
-                const char *name = s->name;
-                /* simple '*' glob match */
-                int match = 1;
-                const char *pp = pat, *np = name;
-                while (*pp) {
-                    if (*pp == '*') {
-                        pp++;
-                        if (!*pp) { np += strlen(np); break; }
-                        const char *star = strchr(np, *pp);
-                        if (!star) { match = 0; break; }
-                        np = star;
-                        continue;
-                    }
-                    if (*np != *pp) { match = 0; break; }
-                    np++; pp++;
-                }
-                if (match && *np) match = 0;
-                if (match) { s->keep = 0; break; }
+                int neg = pat[0] == '!';
+                if (neg) pat++;
+                if (!glob_match(pat, s->name)) continue;
+                if (neg) veto = 1;
+                else hit = 1;
             }
+            if (hit && !veto) s->keep = 0;
+        } else if (streq_list(removes, nremoves, s->name)) {
+            s->keep = 0;
         }
         if (strip_all && (s->sh_type == SHT_SYMTAB || s->sh_type == SHT_REL ||
                           s->sh_type == SHT_RELA || s->sh_type == SHT_GROUP))

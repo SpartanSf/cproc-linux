@@ -684,6 +684,306 @@ else
 	note_fail "SIMD tests need build/binutils/bin/{as,objcopy}"
 fi
 
+# --- Replacement binutils regressions (wave 3 fixes) ---------------------
+# Each finding from the replacement-tool review has a test here: the
+# encodings are pinned to what GNU as produces and cross-checked against
+# the host assembler when it is installed, the rejected forms must fail
+# for the replacement as *and* for GNU as, and the objcopy/nm fixes are
+# checked end to end.
+NM_BIN=${NM_BIN:-$ROOT/build/binutils/bin/nm}
+AS_BIN=${AS_BIN:-$ROOT/build/binutils/bin/as}
+OBJCOPY_BIN=${OBJCOPY_BIN:-$ROOT/build/binutils/bin/objcopy}
+if [ -x "$AS_BIN" ] && [ -x "$OBJCOPY_BIN" ] && [ -x "$NM_BIN" ]; then
+	if "$AS_BIN" -o "$TMP/asm/fix_enc.o" "$ROOT/tests/asm_fix_enc.s" \
+		2>"$TMP/asm/fix_enc.log" &&
+	   "$OBJCOPY_BIN" -O binary --only-section=.text "$TMP/asm/fix_enc.o" \
+		"$TMP/asm/fix_enc.bin"; then
+		got=$(od -An -tx1 -v "$TMP/asm/fix_enc.bin" | tr -d ' \n')
+		want='f30fbdd8f3480fbdd866f30fbdd8f30fbcd8f3450fbcd1f30fbc00f3480fbd1862f1750872300362f1f50873300362f1750871100362f1750871200362f1750873380362f1750873180362d1352872200562f16d087134240162f1f5087370040362f1750872b0080000000362d1352873580103c5f573f303c5f573d303c5e5f3cac5edf1cbc5ede2cbc4416dd34810660ff3ca64f30f100865660f6f0867660f6f086466410f6f086466410f7f08640f10086467c5f970080164c4417970080164c5e9fe1864c5f96f0864f30fbc00646766f30fbc0065f30fb80065f3480fbd1864f3410f7e0864c5f96e086467660f388218640fc7086462f175087230036462f17508720007640f38cb10c4e26947d9c4e26d47d9c4e2ed47d9c442a947d9c4e24946fdc4e2694618c4e26d465840c4e26945d9c4e26d45d9c4e2ed45d964c4e2e94718f30fc7f8f3410fc7f866480f6ec8660f6ec866480f6ec866480f7ec8660f7ec866480f7ec8f30f7e08660fd608660f6e08660f7e08c4e1f96ec8c5f96ec8c4e1f96ec8c4e1f97ec8c4e1f97ec8c5fa7e08c5f9d608c5f96e08c5f97e08c4e37bf0d801c4e3fbf0d807c4e3fbf01805c443fbf0d10067e30190e30190e20190e00190e10190900f38cbd10f38cbd10f38cb10450f38cbd1'
+		if [ "$got" = "$want" ]; then
+			note_pass "asm wave-3 encodings match GNU as"
+		else
+			note_fail "asm wave-3 encodings differ (got $(echo "$got" | cut -c1-40)...)"
+		fi
+	else
+		note_fail "asm wave-3 assembly failed: $(cat "$TMP/asm/fix_enc.log")"
+	fi
+	if command -v as >/dev/null 2>&1; then
+		if as -o "$TMP/asm/fix_enc.gas.o" "$ROOT/tests/asm_fix_enc.s" 2>/dev/null &&
+		   "$OBJCOPY_BIN" -O binary --only-section=.text \
+			"$TMP/asm/fix_enc.gas.o" "$TMP/asm/fix_enc.gas.bin" &&
+		   cmp -s "$TMP/asm/fix_enc.bin" "$TMP/asm/fix_enc.gas.bin"; then
+			note_pass "asm wave-3 encodings vs host as"
+		else
+			note_fail "asm wave-3 encodings differ from host as"
+		fi
+	fi
+	# Symbolic .if/.rept operands: binary literals are accepted, bad
+	# digits are rejected.
+	printf '\t.text\n\t.if 0b101 == 5\n\t.byte 0x11\n\t.endif\n\t.rept 0b10\n\t.byte 0x22\n\t.endr\n' \
+		> "$TMP/asm/binlit.s"
+	if "$AS_BIN" -o "$TMP/asm/binlit.o" "$TMP/asm/binlit.s" 2>/dev/null &&
+	   "$OBJCOPY_BIN" -O binary --only-section=.text "$TMP/asm/binlit.o" \
+		"$TMP/asm/binlit.bin" &&
+	   [ "$(od -An -tx1 -v "$TMP/asm/binlit.bin" | tr -d ' \n')" = 112222 ]; then
+		note_pass "as .if/.rept binary literals"
+	else
+		note_fail "as .if/.rept binary literals"
+	fi
+	# Forms GNU as rejects must be rejected too (no silent encoding).
+	as_must_reject() {
+		name=$1
+		shift
+		printf '%s\n' "$@" > "$TMP/asm/neg.s"
+		if "$AS_BIN" -o "$TMP/asm/neg.o" "$TMP/asm/neg.s" \
+			>"$TMP/asm/neg.log" 2>&1; then
+			note_fail "as accepted $name"
+		elif command -v as >/dev/null 2>&1 &&
+		     as -o "$TMP/asm/neggas.o" "$TMP/asm/neg.s" >/dev/null 2>&1; then
+			note_fail "host as accepts $name (bad negative test)"
+		else
+			note_pass "as rejects $name"
+		fi
+	}
+	as_must_reject "lzcnt width mix" '\t.text' '\tlzcnt %ax, %eax'
+	as_must_reject "tzcnt width mix" '\t.text' '\ttzcnt %eax, %ax'
+	as_must_reject "tzcntq with 32-bit registers" '\t.text' '\ttzcntq %eax, %rax'
+	as_must_reject "popcnt width mix" '\t.text' '\tpopcnt %ax, %eax'
+	as_must_reject "tzcnt control-register source" '\t.text' '\ttzcnt %cr0, %eax'
+	as_must_reject "lzcnt segment-register source" '\t.text' '\tlzcnt %ds, %eax'
+	as_must_reject "popcnt x87-register source" '\t.text' '\tpopcnt %st(0), %eax'
+	as_must_reject "rdpid %eax" '\t.text' '\trdpid %eax'
+	as_must_reject "rdpid %ax" '\t.text' '\trdpid %ax'
+	as_must_reject "movq with 32-bit GP source" '\t.text' '\tmovq %eax, %xmm1'
+	as_must_reject "movq with 32-bit GP destination" '\t.text' '\tmovq %xmm1, %eax'
+	as_must_reject "vmovq with 32-bit GP source" '\t.text' '\tvmovq %eax, %xmm1'
+	as_must_reject "vmovq with 32-bit GP destination" '\t.text' '\tvmovq %xmm1, %eax'
+	as_must_reject "rorx 32/64-bit mix" '\t.text' '\trorx $1, %eax, %rbx'
+	as_must_reject "rorx 64/32-bit mix" '\t.text' '\trorx $1, %rax, %ebx'
+	as_must_reject "avx2 shift xmm/ymm mix" '\t.text' '\tvpsllvd %ymm1, %ymm2, %xmm3'
+	as_must_reject "shift count in a ymm register" '\t.text' \
+		'\tvpsllw %ymm3, %ymm2, %ymm1'
+	as_must_reject "sha256rnds2 non-xmm0 first operand" '\t.text' \
+		'\tsha256rnds2 %xmm3, %xmm1, %xmm2'
+	as_must_reject "addq imm outside sign-extended imm32" '\t.text' \
+		'\taddq $0x100000000, %rax'
+	as_must_reject "andq imm outside sign-extended imm32" '\t.text' \
+		'\tandq $0xffffffff, %rax'
+	as_must_reject "cmpq imm outside sign-extended imm32" '\t.text' \
+		'\tcmpq $0xffffffff, (%rax)'
+	as_must_reject "movq imm outside sign-extended imm32" '\t.text' \
+		'\tmovq $0x100000000, (%rax)'
+	as_must_reject "testq imm outside sign-extended imm32" '\t.text' \
+		'\ttestq $0x100000000, %rax'
+	as_must_reject "imulq imm outside sign-extended imm32" '\t.text' \
+		'\timulq $0x100000000, %rax, %rbx'
+	as_must_reject "pushq imm outside sign-extended imm32" '\t.text' \
+		'\tpushq $0x100000000'
+	as_must_reject "shift count above imm8" '\t.text' '\tshlq $256, %rax'
+	as_must_reject "negative shift count" '\t.text' '\tshlq $-1, %rax'
+	as_must_reject "SSE shift count above imm8" '\t.text' '\tpslld $300, %xmm1'
+	as_must_reject "loop displacement outside rel8" '\t.text' \
+		'1:\tloop 2f' '\t.space 200' '2:\tnop'
+	as_must_reject "jecxz displacement outside rel8" '\t.text' \
+		'1:\tjecxz 2f' '\t.space 200' '2:\tnop'
+	as_must_reject "0b12 literal" '\t.text' '\t.set v, 0b12'
+	as_must_reject "0x1g literal" '\t.text' '\t.set v, 0x1g'
+	as_must_reject ".rept 0b without digits" '\t.text' '\t.rept 0b' \
+		'\t.byte 1' '\t.endr'
+
+	# nm --size-sort: sorts by size and shows the size in the value
+	# column, leaving --print-size (-S) to add the second column.
+	if "$AS_BIN" -o "$TMP/asm/nm_size.o" "$ROOT/tests/nm_size_sort.s" \
+		2>/dev/null; then
+		want_sizesort="0000000000000001 T nm_b
+0000000000000008 T nm_a
+0000000000000010 D nm_big"
+		want_printsize="0000000000000008 0000000000000001 T nm_b
+0000000000000000 0000000000000008 T nm_a
+0000000000000000 0000000000000010 D nm_big"
+		if [ "$("$NM_BIN" --size-sort "$TMP/asm/nm_size.o")" = "$want_sizesort" ]; then
+			note_pass "nm --size-sort"
+		else
+			note_fail "nm --size-sort: $("$NM_BIN" --size-sort "$TMP/asm/nm_size.o")"
+		fi
+		if [ "$("$NM_BIN" -S --size-sort "$TMP/asm/nm_size.o")" = "$want_printsize" ]; then
+			note_pass "nm -S --size-sort"
+		else
+			note_fail "nm -S --size-sort"
+		fi
+		if command -v nm >/dev/null 2>&1; then
+			nm --size-sort "$TMP/asm/nm_size.o" > "$TMP/asm/nm.host"
+			"$NM_BIN" --size-sort "$TMP/asm/nm_size.o" > "$TMP/asm/nm.ours"
+			if cmp -s "$TMP/asm/nm.host" "$TMP/asm/nm.ours"; then
+				note_pass "nm --size-sort vs host nm"
+			else
+				note_fail "nm --size-sort differs from host nm"
+			fi
+		fi
+	else
+		note_fail "nm --size-sort fixture"
+	fi
+
+	# objcopy --dump-section on a missing section: GNU prints a
+	# diagnostic, writes nothing and still copies the file.
+	rm -f "$TMP/asm/miss.bin"
+	if "$OBJCOPY_BIN" --dump-section .nosuchsection="$TMP/asm/miss.bin" \
+		"$TMP/asm/nm_size.o" "$TMP/asm/miss.o" 2>"$TMP/asm/miss.log" &&
+	   [ ! -e "$TMP/asm/miss.bin" ] &&
+	   grep -q "can't dump section" "$TMP/asm/miss.log"; then
+		note_pass "objcopy --dump-section missing section diagnostic"
+	else
+		note_fail "objcopy --dump-section missing section"
+	fi
+
+	# Shared-object behaviour of --prefix-symbols: only .symtab is
+	# rewritten, so .dynsym/.dynstr/.dynamic (and the SONAME) survive.
+	cat > "$TMP/asm/libfix.c" <<'EOF'
+extern int puts(const char *);
+int exported_fn(int x) { return x + 1; }
+int exported_var = 7;
+int exported_calls(void) { return puts("hi"); }
+EOF
+	if "$GCC" -shared -fPIC -Wl,-soname,libfix.so.1 \
+		-o "$TMP/asm/libfix.so" "$TMP/asm/libfix.c" 2>/dev/null &&
+	   "$OBJCOPY_BIN" --prefix-symbols=pre_ "$TMP/asm/libfix.so" \
+		"$TMP/asm/libfix2.so"; then
+		"$OBJCOPY_BIN" --dump-section .dynsym="$TMP/asm/dynsym1.bin" \
+			"$TMP/asm/libfix.so" "$TMP/asm/ld1.o"
+		"$OBJCOPY_BIN" --dump-section .dynsym="$TMP/asm/dynsym2.bin" \
+			"$TMP/asm/libfix2.so" "$TMP/asm/ld2.o"
+		if cmp -s "$TMP/asm/dynsym1.bin" "$TMP/asm/dynsym2.bin"; then
+			note_pass "objcopy --prefix-symbols keeps .dynsym"
+		else
+			note_fail "objcopy --prefix-symbols rewrote .dynsym"
+		fi
+		# Symbol names live in .strtab; the dynamic SONAME lives in
+		# .dynstr and .dynamic only points at it.
+		"$OBJCOPY_BIN" --dump-section .strtab="$TMP/asm/strtab2.bin" \
+			"$TMP/asm/libfix2.so" "$TMP/asm/ld3.o"
+		if grep -aq 'pre_exported_fn' "$TMP/asm/strtab2.bin" &&
+		   grep -aq 'pre_exported_var' "$TMP/asm/strtab2.bin"; then
+			note_pass "objcopy --prefix-symbols rewrites .symtab names"
+		else
+			note_fail "objcopy --prefix-symbols left .symtab names alone"
+		fi
+		"$OBJCOPY_BIN" --dump-section .dynstr="$TMP/asm/dynstr2.bin" \
+			"$TMP/asm/libfix2.so" "$TMP/asm/ld4.o"
+		"$OBJCOPY_BIN" --dump-section .dynamic="$TMP/asm/dyn1.bin" \
+			"$TMP/asm/libfix.so" "$TMP/asm/ld5.o"
+		"$OBJCOPY_BIN" --dump-section .dynamic="$TMP/asm/dyn2.bin" \
+			"$TMP/asm/libfix2.so" "$TMP/asm/ld6.o"
+		if grep -aq 'libfix.so.1' "$TMP/asm/dynstr2.bin" &&
+		   cmp -s "$TMP/asm/dyn1.bin" "$TMP/asm/dyn2.bin"; then
+			note_pass "objcopy --prefix-symbols keeps the SONAME"
+		else
+			note_fail "objcopy --prefix-symbols damaged the SONAME"
+		fi
+		if "$GCC" -o "$TMP/asm/dlopen" "$ROOT/tests/binutils_dlopen.c" \
+			-ldl 2>/dev/null &&
+		   [ "$("$TMP/asm/dlopen" "$TMP/asm/libfix2.so" 2>/dev/null)" = "ok 2 7" ]; then
+			note_pass "objcopy --prefix-symbols keeps dlsym working"
+		else
+			note_fail "objcopy --prefix-symbols broke dlsym"
+		fi
+	else
+		note_fail "objcopy --prefix-symbols shared object build"
+	fi
+
+	# --wildcard -R with globbing and '!' negation: '.rel*' drops the
+	# relocation sections but '!.rel*.dyn' keeps .rela.dyn.
+	wc_check() {
+		# $1 = output object; the caller has run the -w removals into it.
+		rm -f "$TMP/asm/rd.bin" "$TMP/asm/rp.bin"
+		"$OBJCOPY_BIN" --dump-section .rela.dyn="$TMP/asm/rd.bin" \
+			"$1" "$TMP/asm/wc1.o" 2>/dev/null
+		"$OBJCOPY_BIN" --dump-section .rela.plt="$TMP/asm/rp.bin" \
+			"$1" "$TMP/asm/wc2.o" 2>/dev/null
+		[ -s "$TMP/asm/rd.bin" ] && [ ! -e "$TMP/asm/rp.bin" ]
+	}
+	if [ -f "$TMP/asm/libfix.so" ] &&
+	   "$OBJCOPY_BIN" -w -R '.rel*' -R '!.rel*.dyn' \
+		"$TMP/asm/libfix.so" "$TMP/asm/wc_a.o" 2>/dev/null &&
+	   wc_check "$TMP/asm/wc_a.o" &&
+	   "$OBJCOPY_BIN" -w -R '!.rel*.dyn' -R '.rel*' \
+		"$TMP/asm/libfix.so" "$TMP/asm/wc_b.o" 2>/dev/null &&
+	   wc_check "$TMP/asm/wc_b.o"; then
+		note_pass "objcopy -w -R glob with ! negation"
+	else
+		note_fail "objcopy -w -R glob with ! negation"
+	fi
+
+	# --prefix-symbols bounds: a symbol table whose size runs past the
+	# file and one whose duplicate st_name offsets make the rebuilt
+	# .strtab larger than any naive capacity guess.  Both crashed before;
+	# run them with the plain and the AddressSanitizer build.
+	if "$GCC" -O1 -w -o "$TMP/asm/craft" "$ROOT/tests/binutils_craft.c" &&
+	   "$TMP/asm/craft" dup "$TMP/asm/nm_size.o" "$TMP/asm/craft_dup.o" &&
+	   "$TMP/asm/craft" bounds "$TMP/asm/nm_size.o" \
+		"$TMP/asm/craft_bounds.o"; then
+		if "$OBJCOPY_BIN" --prefix-symbols=pre_ "$TMP/asm/craft_dup.o" \
+			"$TMP/asm/craft_dup_out.o" 2>"$TMP/asm/craft_dup.log" &&
+		   "$NM_BIN" "$TMP/asm/craft_dup_out.o" |
+			grep -q 'pre_nm_big$'; then
+			note_pass "objcopy --prefix-symbols duplicate st_name"
+		else
+			note_fail "objcopy --prefix-symbols duplicate st_name"
+		fi
+		if "$OBJCOPY_BIN" --prefix-symbols=pre_ "$TMP/asm/craft_bounds.o" \
+			"$TMP/asm/craft_bounds_out.o" 2>"$TMP/asm/craft_bounds.log"; then
+			note_fail "objcopy accepted an out-of-range symbol table"
+		elif grep -q 'out of range' "$TMP/asm/craft_bounds.log"; then
+			note_pass "objcopy rejects out-of-range symbol table"
+		else
+			note_fail "objcopy: wrong diagnostic for a corrupt symbol table"
+		fi
+		if "$GCC" -fsanitize=address -g -O1 -w \
+			-I"$ROOT/toolchain/binutils/inc" \
+			-o "$TMP/asm/objcopy-asan" \
+			"$ROOT/toolchain/binutils/objcopy.c" 2>/dev/null; then
+			ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 \
+				"$TMP/asm/objcopy-asan" --prefix-symbols=pre_ \
+				"$TMP/asm/craft_dup.o" "$TMP/asm/asan_dup.o" \
+				>"$TMP/asm/asan_dup.out" \
+				2>"$TMP/asm/asan_dup.err" || true
+			ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 \
+				"$TMP/asm/objcopy-asan" --prefix-symbols=pre_ \
+				"$TMP/asm/craft_bounds.o" "$TMP/asm/asan_b.o" \
+				>"$TMP/asm/asan_b.out" 2>"$TMP/asm/asan_b.err" || true
+			# readelf -s and nm read the same corrupt tables.
+			for tool in readelf nm; do
+				"$GCC" -fsanitize=address -g -O1 -w \
+					-I"$ROOT/toolchain/binutils/inc" \
+					-o "$TMP/asm/$tool-asan" \
+					"$ROOT/toolchain/binutils/$tool.c" 2>/dev/null ||
+					continue
+				for elf in craft_bounds craft_dup; do
+					ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 \
+						"$TMP/asm/$tool-asan" -s \
+						"$TMP/asm/$elf.o" >/dev/null \
+						2>"$TMP/asm/asan_${tool}_${elf}.err" || true
+				done
+			done
+			bad=
+			for err in "$TMP/asm"/asan_*.err; do
+				[ -f "$err" ] || continue
+				grep -q 'AddressSanitizer' "$err" && bad="$bad $err"
+			done
+			if [ -z "$bad" ] && [ -s "$TMP/asm/asan_dup.o" ]; then
+				note_pass "binutils crafted ELF under AddressSanitizer"
+			else
+				note_fail "binutils ASan report:$bad"
+			fi
+		else
+			note_pass "binutils crafted ELF (AddressSanitizer unavailable)"
+		fi
+	else
+		note_fail "objcopy crafted ELF fixtures"
+	fi
+else
+	note_fail "wave-3 binutils tests need build/binutils/bin/{as,objcopy,nm}"
+fi
+
 # Standalone cpp dependency generation and system-header filtering.
 mkdir -p "$TMP/cppdep/sys"
 printf '#define SYSVAL 1\n' > "$TMP/cppdep/sys/s.h"

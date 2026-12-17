@@ -7,7 +7,7 @@ current verification results.
 
 | Check | Command | Result |
 |---|---|---|
-| Self-tests | `./tests/self-test.sh` | 112 passed, 0 failed |
+| Self-tests | `./tests/self-test.sh` | 160 passed, 0 failed |
 | Upstream cproc golden suite | `(cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)` | 206/206 passed |
 | QBE suite (amd64) | `(cd toolchain/qbe && ln -sf ../../build/bin/qbe qbe && ./tools/test.sh all)` | All is fine (85 `.ssa` cases) |
 | Linux 7.4-rc7 GCC-free build + boot | `./tools/verify-kernel-7.4.sh` | 683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
@@ -73,10 +73,10 @@ skipped with no failure when no host assembler is installed.
 On the 0.3.5 baseline the script prints:
 
 ```text
-self-test: 112 passed, 0 failed
+self-test: 160 passed, 0 failed
 ```
 
-The 112 assertions cover:
+The 160 assertions cover:
 
 - **Compiler/frontend regressions through `cproc`** — ranges/designators,
   overflow, statement expressions and evaluation order, `__auto_type`,
@@ -113,6 +113,17 @@ The 112 assertions cover:
 - **Preprocessor regressions**: function-like macro invocation with `(`
   on the next line, `#include_next`, macro rescan/hide-set cases used by
   musl and BusyBox.
+- **Replacement binutils regressions** (`tests/asm_fix_enc.s` and the
+  crafted-ELF fixtures): `as` byte-for-byte against GNU as for
+  tzcnt/lzcnt, VEX immediate shifts with memory sources, segment
+  overrides on the SSE/VEX/EVEX/BMI paths, the AVX2 variable-shift group,
+  rdpid, movd/movq widths, rorx, jecxz/loop displacement forms and
+  sha256rnds2 (3-operand); every form GNU as rejects must fail here too
+  (width mixes, out-of-range immediates, `.if`/`.rept` binary literals);
+  `nm --size-sort`; and `objcopy --dump-section`, `--prefix-symbols`
+  (only `.symtab`, dynamic names/SONAME/dlsym untouched), `--wildcard`
+  removal with `!` negation, plus corrupt-ELF bounds under
+  AddressSanitizer.
 
 ## Upstream cproc golden suite
 
