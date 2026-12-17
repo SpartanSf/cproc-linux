@@ -1,151 +1,143 @@
 # Status
 
-**Release:** Cproc-Linux 0.2.0 (`VERSION`)
-**Compiler identity:** `cproc-linux 0.2.0 (x86_64-linux-gnu) [cproc + QBE]`
-**Supported host/target:** x86_64 Linux host building x86_64 Linux kernels
+**Release:** Cproc-Linux 0.3.0 (`VERSION`)
+**Compiler identity:** `cproc-linux 0.3.0 (x86_64-linux-gnu) [cproc + QBE]`
+**Supported host/target:** x86_64 Linux host building x86_64 Linux systems
 
-This page describes what 0.2.0 supports, what was verified, and what is
-explicitly out of scope or unvalidated. It distinguishes results
-independently re-verified against the committed baseline on 2026-12-17
-from results reported for the 0.2.0 release and not re-run during the
-documentation pass.
+0.3.0 extends the 0.2.0 kernel-only toolchain into a complete GCC-free
+Linux system: Linux 7.4-rc7 and 6.12.122 kernels, a static musl libc, and
+a static BusyBox, all compiled with cproc/QBE, booting to a BusyBox shell
+in QEMU.
 
 ## Verification status
 
-### Independently re-verified on the 2026-12-17 baseline
-
-These checks were run against the committed tree and the prebuilt
-artifacts under `build/` (which are ignored by Git):
+All results below were reproduced on 2026-12-17 against the committed
+0.3.0 tree with prebuilt artifacts under `build/` (ignored by Git).
 
 | Check | Command | Result |
 |---|---|---|
 | Self-test suite | `./tests/self-test.sh` | **96 passed, 0 failed** |
 | Upstream cproc golden suite | `(cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)` | **196/196 tests passed** |
-| QBE test suite (native amd64) | `(cd toolchain/qbe && bin="$PWD/../../build/bin/qbe" sh tools/test.sh all)` | **All is fine!** (85 non-underscore `test/*.ssa` cases) |
-| Version / probe strings | `tools/cc-cproc --version`, `-dumpmachine`, `-dumpversion`; `build/bin/{cpp,cproc,cproc-qbe,qbe} --version`; `build/binutils/bin/* --version` | Match the documented identity and GNU Binutils 2.44 compatibility strings |
+| QBE test suite (native amd64) | `(cd toolchain/qbe && ln -s ../../build/bin/qbe qbe && ./tools/test.sh all)` | **All is fine!** (85 `.ssa` cases) |
+| Linux 7.4-rc7 GCC-free build + boot | `./tools/verify-kernel-7.4.sh` | **683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK`** |
+| Linux 6.12.122 GCC-free build + boot | `./tools/verify-kernel.sh` | **681 cproc ok (630 target + 51 host-tool), 0 gcc fallback, `CPROC_BOOT: RESULT OK`** |
+| cproc-built static musl | `./tools/build-musl.sh` + `./tools/musl-cc` tests | **PASS**: libc.a/crt, 218 headers; hello, malloc, stdio, fork/exec, pthread, setjmp, TLS |
+| cproc-built BusyBox | `./tools/build-busybox.sh` | **PASS**: 61 applets, 433,088-byte static ELF |
+| Full cproc system boot | `./tools/verify-system.sh` | **PASS**: Linux 7.4-rc7 + cproc musl + cproc BusyBox, `CPROC_SYSTEM: RESULT OK` |
+| Full system on 6.12.122 | `./tools/verify-system.sh build/src/linux-6.12.122/arch/x86/boot/bzImage` | **PASS**: `CPROC_SYSTEM: RESULT OK` |
 
-The first three suites cover the compiler/driver and upstream behavior,
-not a new kernel build or QEMU run.
+The kernel verifiers arrange failing fake `gcc`/`cc`/`g++`/`clang`
+wrappers on `PATH`, set `CPROC_GCC=/bin/false`, and record every C compile;
+they report zero fallbacks and zero forbidden compiler invocations. The
+musl and BusyBox builds are logged the same way and invoke no GCC/Clang
+for their C code.
 
-### As reported for 0.2.0 (not re-run in the documentation pass)
+## Observed build figures
 
-The following results are part of the 0.2.0 release record but were not
-reproduced during the 2026-12-17 documentation pass:
+| Item | Linux 7.4-rc7 | Linux 6.12.122 |
+|---|---|---|
+| Kernel C compiles | 683 `CC` + 18 `HOSTCC` | 681 cproc ok (630 + 51) |
+| cproc wrapper invocations | 715 C + 44 asm-preprocess | — |
+| gcc fallback / forbidden calls | 0 / 0 | 0 / 0 |
+| Kernel compatibility patch | 16 files | 8 files |
+| `bzImage` | 1,520,640 bytes | 1,246,208 bytes |
+| `vmlinux` | 10,937,608 bytes | 12,676,760 bytes |
+| Build wall time (16 cores) | ~34 s | ~29 s |
+| `objtool` warnings | 1,644 | — |
+| modpost warnings | 11 | — |
 
-- **GCC-free kernel build:** a clean Linux 6.12.122 tree configured with
-  `configs/boot-cproc.config`, built with `tools/build-kernel.sh` and
-  failing fake `gcc`/`cc`/`g++`/`clang` wrappers on `PATH` — **681 cproc
-  ok (630 target C + 51 host-tool C), 0 gcc-fallback, 0 cproc errors**.
-- **QEMU smoke boot:** the resulting `bzImage` booted with the
-  `tools/mk-initramfs.sh` initramfs — **QEMU exit status 33**, serial log
-  containing **`CPROC_BOOT: RESULT OK`**, with all userspace sanity checks
-  passing (`getpid`, `/proc`, `/sys`, `uname`, malloc/mmap, tmpfs file I/O,
-  pipes, `fork`/`waitpid`, `execve` of `/bin/hello`, timers, `/dev/null`).
+System image: BusyBox 433,088 bytes, initramfs 458,240 bytes, 61 applets.
+musl: `libc.a` ~2.6 MB, 1,280 objects, 218 headers, plus `crt1.o`,
+`crti.o`, `crtn.o` and empty compatibility archives.
 
-Reproduction steps are in [testing.md](testing.md) and
-[building.md](building.md). Re-running the kernel build and QEMU boot is
-required to re-establish those figures on a given machine and kernel tree.
-
-## Supported scope in 0.2.0
+## Supported scope in 0.3.0
 
 - **Host:** x86_64 Linux, using a host C compiler only to bootstrap the
-  host toolchain, replacement binutils, `cc-cproc`, and the smoke-test
-  initramfs userspace binaries. The host toolchain outputs `cpp`, `cproc`,
-  `cproc-qbe`, `qbe`, and the `cc-cproc` wrapper; the replacement binutils
-  build outputs `as`, `ld`, `ar`, `nm`, `objcopy`, and `readelf`.
+  host toolchain, replacement binutils, `cc-cproc`, and build-system host
+  tools. The kernel, musl, and BusyBox C code are compiled by
+  `cc-cproc`/cproc/QBE.
 - **Compiler:** cproc frontend (C11 plus fork/GNU/C23 extensions) emitting
   QBE IL, and the QBE backend with Cproc-Linux kernel-mode and optimization
   changes on amd64/x86_64.
-- **Preprocessor:** standalone `cpp` with dependency generation and the
-  host/multiarch include handling described in
-  [architecture.md](architecture.md).
-- **Kernel path:** x86_64 Linux 6.12.122 with the captured
-  `configs/boot-cproc.config` used for the boot validation (SMP off,
-  modules off, initrd enabled); `configs/cproc-tiny.config` is also
-  provided. Target C and native host-tool C are both built via
-  `tools/cc-cproc` without invoking host GCC. Kernel final links in this
-  path use the replacement `ld` for static/relocatable linking.
-- **Smoke boot:** single-CPU (`-smp 1`) x86_64 QEMU boot with the minimal
-  glibc-static initramfs generated by `tools/mk-initramfs.sh`.
+- **Preprocessor:** standalone `cpp` with dependency generation, macro
+  rescans/hide-set fixes for musl/BusyBox idioms, and host/multiarch
+  include handling.
+- **Kernel path:** x86_64 Linux 6.12.122 and 7.4-rc7 with
+  `configs/boot-cproc.config` (SMP off, modules off, initrd enabled).
+  Target C and native host-tool C are both built via `tools/cc-cproc`
+  without invoking host GCC. Kernel final links use the replacement `ld`.
+- **Userland path:** static musl 1.2.5 built with cproc/replacement `as`
+  (host GNU `ld` for final static links), and BusyBox 1.37.0 built against
+  it with the same compiler pipeline.
+- **System path:** initramfs with a BusyBox `/init` that mounts
+  proc/sys/devtmpfs, exercises the userland, and either powers off in test
+  mode or execs an interactive `ash` with `cproc.mode=interactive`.
 
 ## Known limitations and caveats
 
-- **Bootstrap still needs a host C compiler.** `tools/build-toolchain.sh`
-  compiles cproc/QBE/cpp/`cc-cproc` with `HOSTCC`/`CC` (default `gcc`);
-  `tools/build-binutils.sh` compiles the replacement binutils with
-  `HOSTCC`; `tools/mk-initramfs.sh` compiles the initramfs binaries and
-  `gen_init_cpio` with the host compiler. The *kernel build* is GCC-free,
-  but the toolchain itself is bootstrapped by a host C compiler in 0.2.0.
-  Self-hosted/guest self-compilation paths retained for Zehnix lineage are
-  not the supported or validated release build path (and
-  `toolchain/cproc/asstdin.c` is not part of the host driver path).
-- **Replacement `ld` is scoped to kernel static/relocatable links.**
-  `tools/build-binutils.sh` builds all six tools, but `build/binutils/path`
-  intentionally symlinks only `as`, `ar`, `nm`, `objcopy`, and `readelf`
-  (not `ld`). Host-tool final dynamic links continue to use the host GNU
-  `ld` via the generated cproc host configuration. `tools/build-kernel.sh`
-  passes `LD=build/binutils/bin/ld` explicitly for target kernel links.
-  The replacement `ld` should not be assumed to be a drop-in replacement
-  for host GNU `ld` on arbitrary dynamic/glibc userland links.
-- **Non-fatal `objtool` warnings and a larger `vmlinux`.** The reported
-  0.2.0 kernel build with replacement `as`/`ld` produces non-fatal
-  `objtool` warnings and a larger `vmlinux` than the host-GCC/binutils
-  build. The kernel still links and boots in the smoke test, but these
-  warnings and size differences are known.
+- **Kernel compatibility patches remain.** `tools/verify-kernel.sh` embeds
+  an 8-file patch for 6.12.122; `tools/verify-kernel-7.4.sh` embeds a
+  16-file patch for 7.4-rc7 (plus config tweaks such as disabling
+  `CONFIG_CRC_OPTIMIZATIONS`). Reasons include missing `__int128`
+  (`include/linux/types.h`), inline-asm immediate operands that cproc does
+  not fold as constants, unused static-inline emission causing unresolved
+  references, runtime fallbacks for `_static_cpu_has`/alternative macros,
+  newer `get_user`/`put_user` asm-goto forms, empty inner initializers,
+  over-aligned stack locals, and `_Pragma`/anonymous tagged-struct
+  handling. These patches are the roadmap for compiler hardening.
+- **Non-fatal `objtool`/modpost warnings.** 7.4-rc7 builds with 1,644
+  `objtool` warnings (1,337 unreachable instruction, 251 sibling-call/
+  stack-frame, 27 UACCESS-related, etc.) and 11 modpost section-mismatch
+  warnings. The kernel links and boots; warning-clean codegen is not yet
+  achieved.
+- **Replacement `ld` is scoped to kernel links.** Static userland links use
+  host GNU `ld`; the replacement `ld` is used for kernel
+  static/relocatable target links. The replacement `as` lacks TLS
+  relocations, so TLS-using user objects are assembled with host `as`
+  (`musl-cc` handles the tested paths).
+- **Language gaps.** `long double` is implemented as 8-byte `double`
+  (not x86-64 80-bit), `_Complex` is unsupported, and aggregate `va_arg`
+  is limited. musl is patched accordingly (e.g. `LDBL_*`, one `semun`
+  `va_arg` case); BusyBox is patched to avoid `_Pragma` visibility syntax.
+- **BusyBox is a minimal configuration.** 61 applets (ash, init, mount,
+  core file/text utilities); networking, awk, and desktop features are
+  excluded.
 - **SMP and kernel modules are not validated.** The shipped kernel
   configurations disable SMP (`# CONFIG_SMP is not set`) and loadable
   modules (`# CONFIG_MODULES is not set`), and the boot test uses
-  `-smp 1`. Do not treat SMP, modules, or lock/atomic-heavy configurations
-  as validated.
+  `-smp 1`.
 - **Other architectures are not validated.** Only the x86_64/amd64 host
-  and target path is validated. The tree retains the arm64/rv64 QBE
-  backends and i386 codegen plumbing (and the opt-in RISC-V assembler
-  plumbing), but i386, arm64, and riscv64 kernel builds or boots are not
-  validated in 0.2.0. QBE's arm64/rv64 test targets require separate cross
-  toolchains and are not exercised by the 0.2.0 native amd64 validation;
-  QBE has no i386 runner in `tools/test.sh`.
-- **No Linux kernel source tree is bundled.** `configs/` contains captured
-  configurations against Linux 6.12.122 only. Users must supply a separate
-  kernel tree; other kernel versions are not validated. The kernel is
-  licensed separately (GPL-2.0-only) and not relicensed by this project.
-- **Frontend language gaps.** cproc rejects `_Atomic`, `_Complex`, and
-  `long double` in code generation (the preprocessor defines
-  `__STDC_NO_ATOMICS__` and `__STDC_NO_COMPLEX__`), and host glibc headers
-  using complex types or unsupported declarations do not preprocess
-  end-to-end. The kernel host-tool path works around glibc header
-  compatibility with `HOSTCFLAGS` selecting the GCC-4.2 view. Simple host
-  C programs and the self-tests work through the generated host
-  configuration, but cproc is not a general-purpose full GCC replacement
-  for arbitrary hosted C projects.
+  and target path is validated. arm64/rv64 QBE backends and i386 plumbing
+  remain in the tree but are not part of the validated system.
+- **Bootstrap still needs a host C compiler.** `tools/build-toolchain.sh`
+  compiles cproc/QBE/cpp/`cc-cproc` with `HOSTCC`/`CC` (default `gcc`);
+  `tools/build-binutils.sh` compiles the replacement binutils;
+  `tools/mk-initramfs.sh` and BusyBox's Kconfig use host tools. The
+  *system C code* is GCC-free, but the toolchain itself is
+  host-bootstrapped in 0.3.0.
 - **Kbuild/GCC/binutils identity is a compatibility shim.** `cc-cproc`
-  reports `-dumpversion` `5.1.0` and `__GNUC__=5`/`__GNUC_MINOR__=1` style
-  macros to Kbuild; the replacement binutils report GNU Binutils 2.44
-  version strings; the captured configs record `CONFIG_CC_IS_GCC=y` and
-  `CONFIG_AS_IS_GNU=y`/`CONFIG_LD_IS_BFD=y`. These strings satisfy Linux
-  Kconfig/Kbuild parsing and do not mean GCC or GNU binutils were invoked.
-- **GCC fallback is opt-in and disabled by default.** `cc-cproc` only
-  invokes a host compiler when `CPROC_FALLBACK=1` is explicitly set.
-  `tools/build-kernel.sh` defaults `CPROC_GCC=/bin/false` and does not set
-  `CPROC_FALLBACK`; the reported validation used failing fake GCC
-  wrappers and recorded 0 fallbacks. Setting `CPROC_FALLBACK=1` is an
-  explicit relaxation of the GCC-free guarantee.
+  reports `-dumpversion` `5.1.0` and GCC-style macros to Kbuild; the
+  replacement binutils report GNU Binutils 2.44 version strings; the
+  captured configs record `CONFIG_CC_IS_GCC=y` and friends. This satisfies
+  Kconfig/Kbuild parsing and does not mean GCC or GNU binutils ran.
+- **GCC fallback is opt-in and disabled by default.** `cc-cproc` invokes a
+  host compiler only when `CPROC_FALLBACK=1` is explicitly set. The
+  verifiers keep it disabled and additionally place failing fake compiler
+  wrappers on `PATH`.
 - **Self-test harness uses host GCC.** `tests/self-test.sh` links test
-  binaries with `CC` (default `gcc`), runs host `objdump`/`nm`/`readelf`,
-  and tests the explicit fallback path. A passing self-test does not by
-  itself prove a GCC-free kernel build; use the kernel validation procedure
-  in [testing.md](testing.md).
-- **PGO is optional and not part of the verification status above.** The
-  optional PGO builds in `tools/build-toolchain.sh` are host-specific
-  (`-march=native`). The documented verification results do not claim a
-  PGO build; the portable build is the default.
-- **QEMU smoke test needs a static host libc.** `tools/mk-initramfs.sh`
-  compiles the initramfs `/init` and `/bin/hello` with `-static`. Without a
-  static C library or `qemu-system-x86_64`, the kernel can still be built
-  but the boot smoke test cannot be run.
+  binaries with `CC` (default `gcc`), uses host object tools, and tests the
+  explicit fallback path. Passing self-tests do not by themselves prove a
+  GCC-free build; use the kernel/system verifiers.
+- **No source trees are bundled.** Linux (GPL-2.0), musl (MIT), and BusyBox
+  (GPL-2.0) are downloaded by the scripts and patched locally; their
+  licenses are not changed by this project.
+- **QEMU test images are minimal.** Single CPU, no modules, no persistent
+  root filesystem, no networking configuration.
 
 ## Not claimed
 
-Cproc-Linux 0.2.0 is not claimed to be a complete GCC replacement,
-a drop-in replacement for GNU binutils outside the documented kernel
-subset, a validated SMP/module kernel toolchain, a validated non-x86_64
-toolchain, or a self-hosting build from source without a host C compiler.
+Cproc-Linux 0.3.0 is not claimed to be a complete GCC replacement, a
+drop-in replacement for GNU binutils outside the documented kernel subset,
+a validated SMP/module kernel toolchain, a validated non-x86_64 toolchain,
+a general-purpose hosted C environment, or a self-hosting build from source
+without any host C compiler.

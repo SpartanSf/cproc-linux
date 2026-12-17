@@ -4,7 +4,7 @@
 
 **Cproc-Linux** (one hyphenated word, capital `C` and `L`; lowercase
 `-linux` in machine identifiers such as the version string
-`cproc-linux 0.2.0 (x86_64-linux-gnu) [cproc + QBE]`).
+`cproc-linux 0.3.0 (x86_64-linux-gnu) [cproc + QBE]`).
 
 - Use **Cproc-Linux** for the project and release name, documentation,
   and the wordmark.
@@ -17,15 +17,16 @@
 
 ## Tagline
 
-> **A cproc + QBE toolchain for GCC-free Linux kernel builds.**
+> **A cproc + QBE toolchain for building Linux without GCC.**
 
 Short form for constrained spaces:
 
 > **Cproc + QBE for Linux.**
 
 The README's descriptive subtitle expands the same idea: a C compiler and
-Linux toolchain fork built on cproc + QBE, with a standalone `cpp`, custom
-x86_64/ELF binutils replacements, and a GCC-free Linux kernel build path.
+Linux system toolchain fork built on cproc + QBE, with a standalone `cpp`,
+custom x86_64/ELF binutils replacements, and GCC-free paths for Linux
+7.4-rc7/6.12 (kernel), musl, and BusyBox.
 The tagline should not claim full GCC replacement or self-hosting without
 a host C compiler; see [status.md](status.md).
 

@@ -3,6 +3,72 @@
 All notable changes to Cproc-Linux are recorded here. The project version
 is tracked in `VERSION`.
 
+## 0.3.0 — 2026-12-17
+
+The first release that boots a complete GCC-free Linux system: a Linux
+7.4-rc7 or 6.12.122 kernel, a cproc-built static musl, and a cproc-built
+static BusyBox, running together in QEMU.
+
+### Kernel support
+
+- Linux 7.4-rc7 builds and boots with cproc/QBE: 683 `CC` + 18 `HOSTCC`
+  invocations, 0 gcc fallback, `bzImage` 1,520,640 bytes, QEMU
+  `CPROC_BOOT: RESULT OK`. It needs a 16-file kernel compatibility patch
+  and produces 1,644 non-fatal `objtool` warnings plus 11 modpost
+  warnings.
+- Linux 6.12.122 LTS remains verified end-to-end: 681 cproc-compiled
+  files (630 target + 51 host-tool), 0 fallbacks, `bzImage` 1,246,208
+  bytes, QEMU boot OK.
+- Added `tools/verify-kernel-7.4.sh`; both verifier scripts now use the
+  shared toolchain, download and hash-check the kernel tarball, apply the
+  compatibility patch, build, boot, and assert the result.
+
+### Toolchain fixes folded in
+
+- cproc: empty inner initializer `{ {} }` for incomplete arrays,
+  over-aligned (>16) stack locals, `_Pragma` and MS anonymous tagged-struct
+  fallbacks, `__cproc__`/kernel constructs found by 6.12/7.4.
+- QBE: `foldscale` stale temporary definitions, over-aligned codegen,
+  no-check `get_user`/`put_user` asm-goto lowering with `__ex_table`
+  fixups, string literals emitted into non-mergeable `.rodata` (GNU ld
+  merged embedded-NUL option strings).
+- cpp: token-boundary preservation, macro-argument rescan/hide-set fixes
+  for BusyBox struct-via-macro and `##` idioms, with a corrected
+  object-like-only fallback that preserves nested macro expansion in the
+  kernel.
+- binutils: duplicate archive-member basenames (`ar`), integer suffixes in
+  assembly immediates, long-branch layout, `cmov` condition aliases, x87
+  segment prefixes (`as`/`ld`/`objcopy`).
+- Upstream golden suites remain green: cproc 196/196, QBE all fine,
+  self-tests 96/96.
+
+### Userland and system
+
+- `tools/build-musl.sh` + `tools/musl-cc`: static musl 1.2.5 built with
+  cproc/QBE/replacement `as`; 1,280 objects, `libc.a`, crt files, 218
+  headers. Patches cover 8-byte `long double`, one aggregate `va_arg`
+  case, and x86_64 math/complex exclusions. GCC is used only to bootstrap
+  the local patched build tools.
+- `tools/build-busybox.sh` + `tools/busybox-cproc.config`: static BusyBox
+  1.37.0 with 61 applets (433,088-byte ELF), built against the
+  cproc-built musl with no GCC/Clang compiling BusyBox C.
+- `tools/build-system.sh` + `tools/verify-system.sh`: bootable initramfs
+  (458,240 bytes) with a BusyBox `/init`, applet self-checks, interactive
+  `cproc.mode=interactive` shell, and a cproc-built `cproc-exit` helper
+  for deterministic QEMU shutdown.
+- Verified system boot on both Linux 7.4-rc7 and 6.12.122:
+  `CPROC_SYSTEM: RESULT OK`.
+
+### Documentation
+
+- Recreated `docs/`, `assets/`, and release notes; README rewritten around
+  the GCC-free system result, with honest caveats for remaining kernel
+  patches, objtool warnings, language gaps, and bootstrap requirements.
+
+### Version
+
+- `VERSION` and all tool version strings bumped to `0.3.0`.
+
 ## 0.2.0 — 2026-12-17
 
 First documented release of the Cproc-Linux 0.2.0 baseline in this

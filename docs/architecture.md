@@ -1,11 +1,11 @@
 # Architecture
 
-Cproc-Linux 0.2.0 is a fork and integration around
+Cproc-Linux 0.3.0 is a fork and integration around
 [cproc](https://git.sr.ht/~mcf/cproc) and [QBE](https://c9x.me/compile/),
 with a standalone preprocessor, x86_64/ELF binutils replacements, and a
 GCC-free path for building an x86_64 Linux kernel (both target C and native
-host tools). The supported release host/target is an x86_64 Linux host
-building x86_64 Linux kernels; see [status.md](status.md) for scope and
+host tools) and a static musl/BusyBox userland. The supported release
+host/target is an x86_64 Linux host building x86_64 Linux systems; see [status.md](status.md) for scope and
 caveats.
 
 ## Pipeline
@@ -63,7 +63,7 @@ Because the host configuration is generated at build time, the driver and
 `-dM -E`, and `-print-file-name=` queries without executing host GCC.
 `-dumpmachine` reports `x86_64-linux-gnu`, `-dumpversion` reports `5.1.0`
 for Kbuild's GCC probe, and the wrapper identity is
-`cproc-linux 0.2.0 (x86_64-linux-gnu) [cproc + QBE]`.
+`cproc-linux 0.3.0 (x86_64-linux-gnu) [cproc + QBE]`.
 
 ## Components
 
@@ -215,7 +215,7 @@ with `PATH` prepended by `build/binutils/path/` and `CPROC_AS` set to
   `CPROC_FALLBACK=1` is explicitly set. `tools/build-kernel.sh` sets
   `CPROC_GCC=/bin/false` by default and does not enable fallback, so
   compiler probes and fallback paths cannot silently call GCC. The
-  reported 0.2.0 verification additionally used failing fake
+  reported 0.3.0 verification additionally used failing fake
   `gcc`/`cc`/`g++`/`clang` wrappers on `PATH` and `CPROC_FALLBACK=1` with a
   record file to prove zero fallbacks.
 - **Kconfig compatibility.** `configs/boot-cproc.config` and
@@ -224,6 +224,51 @@ with `PATH` prepended by `build/binutils/path/` and `CPROC_AS` set to
   `CONFIG_AS_IS_GNU=y`/`CONFIG_LD_IS_BFD=y` with Binutils 2.44 version
   numbers, because the replacement tools present that interface to Linux
   Kbuild. This is a compatibility shim, not a claim that GCC was invoked.
+
+## GCC-free userland and system path
+
+On top of the kernel path, the same compiler pipeline builds a complete
+minimal system:
+
+```text
+musl 1.2.5 C sources
+  -> build/bin/cpp -> build/bin/cproc-qbe -> build/bin/qbe
+  -> replacement as -> ar -> libc.a/crt*.o
+
+BusyBox 1.37.0 C sources
+  -> build/bin/cpp -> build/bin/cproc-qbe -> build/bin/qbe
+  -> replacement as -> host GNU ld (static link with musl)
+
+tools/system/exitqemu.c
+  -> tools/musl-cc -> static helper using isa-debug-exit
+
+initramfs = BusyBox root + /init + /sbin/cproc-exit
+  -> boot with the cproc-built kernel in QEMU
+```
+
+- `tools/build-musl.sh` builds static musl with the shared toolchain and
+  installs headers, `libc.a`, and crt objects into `build/musl/`. It applies
+  a small compatibility patch (`tools/patches/musl-cproc.patch`) for
+  cproc's 8-byte `long double`, one aggregate `va_arg` case, and x86_64
+  math/complex exclusions.
+- `tools/musl-cc` is the userland compiler driver: cpp -> cproc-qbe -> qbe
+  -> replacement `as` -> host GNU `ld`, with musl headers/crt/libc. It
+  invokes no GCC/Clang for C compilation.
+- `tools/build-busybox.sh` builds BusyBox statically against the
+  cproc-built musl, applying `tools/patches/busybox-cproc.patch` (no
+  `_Pragma` visibility syntax under `__cproc__`). BusyBox's Kconfig host
+  tools are the only host-compiler-built pieces.
+- `tools/build-system.sh` stages an initramfs and `tools/verify-system.sh`
+  boots it. `/init` mounts proc/sys/devtmpfs, runs applet checks, prints
+  `CPROC_SYSTEM: RESULT OK`, and exits QEMU through the cproc-built
+  `cproc-exit` helper; with `cproc.mode=interactive` it execs `ash`.
+
+Long double is 8-byte `double`, `_Complex` is excluded, and TLS-using
+user objects are assembled with host `as`; see
+[status.md](status.md) for the userland caveats. The toolchain fixes needed
+by musl and BusyBox (cpp macro rescan/hide-set, `.rodata` merge
+semantics, duplicate archive members) are folded into `toolchain/` and
+archived under `tools/patches/folded/`.
 
 ## Kernels, configs, and boot test
 
@@ -238,9 +283,15 @@ contains three captured x86_64 6.12.122 kernel configurations:
 - `configs/boot-tiny.config` — a captured host-GCC 14.2.0 reference
   configuration.
 
-`tools/mk-initramfs.sh` builds a minimal initramfs from
-`tools/boot/init.c` and `tools/boot/hello.c` using host static compilation
-and the kernel tree's own `usr/gen_init_cpio`. `tools/boot-qemu.sh` boots
+`tools/verify-kernel.sh` applies the 6.12.122 compatibility patch and
+`tools/verify-kernel-7.4.sh` downloads Linux 7.4-rc7, applies its
+16-file compatibility patch, runs `olddefconfig`, builds `bzImage`, and
+boots it. The 6.12.122 manual path remains available through
+`tools/build-kernel.sh`.
+
+`tools/mk-initramfs.sh` builds a legacy glibc-static smoke initramfs from
+`tools/boot/init.c` and `tools/boot/hello.c`; `tools/build-system.sh`
+builds the cproc userland initramfs from BusyBox plus `/init`. `tools/boot-qemu.sh` boots
 the `bzImage` in `qemu-system-x86_64` with that initramfs; `init` runs
 userspace sanity checks (console, `/proc`, `/sys`, tmpfs, mmap, malloc,
 pipes, fork/waitpid, execve, timers, file I/O), prints
@@ -256,7 +307,8 @@ toolchain/qbe/       Vendored QBE backend + fork patches + upstream/fork tests
 toolchain/cpp/       Standalone preprocessor (Zehnix-lineage cpp + CLI)
 toolchain/binutils/  Replacement as, ld, ar, nm, objcopy, readelf + minimal headers
 toolchain/inc/       Zehnix guest freestanding headers
-tools/               Build scripts, cc-cproc.c, kernel/boot scripts, boot init sources
+tools/system/        Small C helpers built with tools/musl-cc (QEMU exit)
+tools/               Build scripts, cc-cproc.c, kernel/userland/system scripts, patches
 tests/               Cproc-Linux self-test sources and self-test.sh
 configs/             Captured x86_64 Linux 6.12.122 kernel configurations
 docs/                Project documentation

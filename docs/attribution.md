@@ -123,6 +123,29 @@ snapshot. This fork retains the Zehnix attribution and does not assert a
 replacement license for Zehnix-originated files. Consult the Zehnix tree
 for its licensing terms before redistributing those files independently.
 
+## musl libc
+
+- **Project:** musl — C standard library
+- **Version used:** 1.2.5 (downloaded separately, not bundled)
+- **Source:** <https://musl.libc.org/> (fetched by `tools/build-musl.sh`)
+- **License:** MIT; Copyright © 2005-2020 Rich Felker, et al. See the
+  `COPYRIGHT` file in the musl source tree.
+- **Changes:** `tools/patches/musl-cproc.patch` adjusts `long double`
+  macros, one `va_arg` aggregate case, and x86_64 math/complex selection
+  for cproc. These patches are applied to a working copy under `build/`;
+  the downloaded source is not relicensed.
+
+## BusyBox
+
+- **Project:** BusyBox
+- **Version used:** 1.37.0 (downloaded separately, not bundled)
+- **Source:** <https://busybox.net/> (fetched by `tools/build-busybox.sh`)
+- **License:** GPL-2.0; see the `LICENSE` file in the BusyBox source tree.
+- **Changes:** `tools/patches/busybox-cproc.patch` suppresses `_Pragma`
+  visibility syntax under `__cproc__`. The patched BusyBox build is a
+  GPL-2.0 binary; its source and patch are available from the same
+  locations as this repository and the upstream BusyBox release.
+
 ## Linux kernel source and configuration files
 
 Cproc-Linux does not bundle a Linux kernel source tree. Files under

@@ -43,6 +43,24 @@ snapshot; this fork retains the Zehnix attribution and does not assert a
 replacement license for Zehnix-originated files. Consult the Zehnix tree for
 its licensing terms before redistributing those files independently.
 
+## musl libc
+
+- Project: musl — C standard library
+- Version: 1.2.5, downloaded separately by `tools/build-musl.sh` (not bundled)
+- Source: <https://musl.libc.org/>
+- License: MIT (Copyright © 2005-2020 Rich Felker, et al.); see the musl
+  source tree's `COPYRIGHT` file
+- Local compatibility patch: `tools/patches/musl-cproc.patch`
+
+## BusyBox
+
+- Project: BusyBox
+- Version: 1.37.0, downloaded separately by `tools/build-busybox.sh` (not
+  bundled)
+- Source: <https://busybox.net/>
+- License: GPL-2.0; see the BusyBox source tree's `LICENSE` file
+- Local compatibility patch: `tools/patches/busybox-cproc.patch`
+
 ## Linux kernel source and configuration files
 
 Cproc-Linux does not bundle a Linux kernel source tree. The files under
