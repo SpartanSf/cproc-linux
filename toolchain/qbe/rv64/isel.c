@@ -144,7 +144,7 @@ selcmp(Ins i, int k, int op, Fn *fn)
 {
 	Ins *icmp;
 	Ref r, r0, r1;
-	int sign = 0, swap, neg; /* Cproc-Linux: init for -Wmaybe-uninitialized */
+	int sign = 0, swap, neg; /* init for -Wmaybe-uninitialized */
 
 	switch (op) {
 	case Cieq:

@@ -3,7 +3,7 @@
 #include "config.h"
 #include <ctype.h>
 #ifdef _USERLAND
-/* Cproc-Linux patch: Cproc-Linux libc has getopt.c but no <getopt.h> */
+/* Cproc-Linux libc has getopt.c but no <getopt.h> */
 extern char *optarg;
 extern int optind;
 int getopt(int, char *const *, const char *);
@@ -33,13 +33,13 @@ extern Target T_amd64_win;
 extern Target T_arm64;
 extern Target T_arm64_apple;
 extern Target T_rv64;
-extern Target T_i386; /* Cproc-Linux patch */
-extern int amd64_nosse; /* Cproc-Linux patch: -no-sse (amd64/targ.c) */
+extern Target T_i386;
+extern int amd64_nosse; /* -no-sse (amd64/targ.c) */
 int qbe_kernel_cmodel;
 int qbe_code16;
 int i386_regparm3;
 int qbe_no_endbr;
-extern void amd64_nosse_init(Target *); /* Cproc-Linux patch */
+extern void amd64_nosse_init(Target *);
 
 static Target *tlist[] = {
 	&T_amd64_sysv,
@@ -48,7 +48,7 @@ static Target *tlist[] = {
 	&T_arm64,
 	&T_arm64_apple,
 	&T_rv64,
-	&T_i386, /* Cproc-Linux patch */
+	&T_i386,
 	0
 };
 static FILE *outf;
@@ -279,7 +279,7 @@ emitkeptdata(Fn **fns, int nfns)
 	(void)changed;
 }
 
-/* cproc-linux: fold integer loads from immutable local data definitions.
+/* fold integer loads from immutable local data definitions.
  *
  * cproc emits constant global arrays in QBE data blocks and lowers indexed
  * accesses to a computed address plus a load; QBE otherwise has no view of
@@ -720,7 +720,7 @@ main(int ac, char *av[])
 			}
 		}
 	}
-	/* Cproc-Linux patch: -no-sse/--no-sse pre-scan (getopt below has
+	/* -no-sse/--no-sse pre-scan (getopt below has
 	 * no long options and the guest libc lacks getopt_long).
 	 * Exact-match tokens are removed before getopt so the
 	 * flag works in any position relative to -t. */
@@ -791,7 +791,7 @@ main(int ac, char *av[])
 			exit(c != 'h');
 		}
 
-	/* Cproc-Linux patch: validate/reserve after target selection
+	/* validate/reserve after target selection
 	 * so -no-sse dies loudly on non-amd64/-t win targets
 	 * regardless of flag position. */
 	if (amd64_nosse)

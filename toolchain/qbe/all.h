@@ -1,5 +1,5 @@
 #ifdef _USERLAND
-/* Cproc-Linux patch: Cproc-Linux libc provides no <assert.h> (and no
+/* Cproc-Linux libc provides no <assert.h> (and no
  * __assert_fail) and no <inttypes.h>.  Compile assertions
  * out in the guest build and supply the few PRI macros
  * QBE uses.  Host builds are unaffected. */
@@ -222,7 +222,7 @@ enum {
 #define isargbh(o) INRANGE(o, Oargsb, Oarguh)
 #define isretbh(j) INRANGE(j, Jretsb, Jretuh)
 #define isxsel(o) INRANGE(o, Oxsel, Oxsel1)
-/* cproc-linux: native inline-asm memory ops block + fixed-reg helpers */
+/* native inline-asm memory ops block + fixed-reg helpers */
 #define iscprocasm(o) INRANGE(o, Obug, Ogetrsi)
 
 enum {
@@ -256,14 +256,14 @@ struct Ins {
 	uint cls:2;
 	Ref to;
 	Ref arg[2];
-	/* Cproc-Linux patch: volatile load/store (see CPROC-PORT.md).
+	/* volatile load/store (see PORT-NOTES.md).
 	 * Set only on load/store ops parsed with the `volatile'
 	 * keyword; passes must treat such ins as side-effecting
 	 * roots (never eliminated, CSE'd, forwarded or speculated).
 	 * Trailing field so positional (Ins){op, cls, to, arg}
 	 * initializers elsewhere are unaffected. */
 	uint vol:1;
-	/* Cproc-Linux patch: direct tail call marked by amd64_sysv_tailcall(). */
+	/* direct tail call marked by amd64_sysv_tailcall(). */
 	uint tail:1;
 };
 
@@ -444,7 +444,7 @@ struct Lnk {
 	char thread;
 	char common;
 	char inlattr;
-	int align; /* cproc-linux: widened from char for 4K/16K alignments */
+	int align; /* widened from char for 4K/16K alignments */
 	char *sec;
 	char *secf;
 };

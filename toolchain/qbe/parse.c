@@ -54,7 +54,7 @@ enum Token {
 	Talloc1,
 	Talloc2,
 
-	Tvolatile, /* Cproc-Linux patch: not in kwmap/lexh, see lex() */
+	Tvolatile, /* not in kwmap/lexh, see lex() */
 	Tused,
 	Tweak,
 	Thidden,
@@ -261,7 +261,7 @@ getint(void)
 }
 
 #ifdef _USERLAND
-/* Cproc-Linux patch: scan a "_<decimal>" float token after an
+/* scan a "_<decimal>" float token after an
  * 's'/'d' class letter without fscanf/strtod (absent from
  * Cproc-Linux libc).  Returns 1 and stores the value on success.
  * The conversion is a plain decimal accumulation; it is
@@ -517,7 +517,7 @@ Alpha:
 	if (t != Txxx) {
 		return t;
 	}
-	/* Cproc-Linux patch: `volatile' keyword for load/store.
+	/* `volatile' keyword for load/store.
 	 * Matched by string here rather than through lexh[]
 	 * (upstream's perfect-hash table has no free slot
 	 * guaranteed for a new keyword). */
@@ -956,7 +956,7 @@ parseline(PState ps)
 			k = Kw;
 		goto Ins;
 	}
-	/* Cproc-Linux patch: optional `volatile' keyword right
+	/* optional `volatile' keyword right
 	 * after any load/store opcode (including the loadw/
 	 * loadl/loads/loadd aliases), e.g.
 	 *   %a =w loadsw volatile %b
@@ -1277,7 +1277,7 @@ parsefields(Field *fld, Typ *ty, int t)
 	if (t != Trbrace)
 		err(", or } expected");
 	fld[n].type = FEnd;
-	/* cproc-linux: empty struct/union types have no members and no
+	/* empty struct/union types have no members and no
 	 * natural alignment from fields; default to align 1 (log2 0). */
 	if (al < 0)
 		al = 0;
@@ -1703,7 +1703,7 @@ parse(FILE *f, char *path, void dbgfile(char *), void data(Dat *), void func(Fn 
 		case Teof:
 			vfree(tokval.str);
 			tokval.str = 0;
-			/* cproc-linux: types stay alive until the deferred
+			/* types stay alive until the deferred
 			 * functions for this file have been processed. */
 			return;
 		}
@@ -1861,7 +1861,7 @@ printfn(Fn *fn, FILE *f)
 			}
 			assert(optab[i->op].name);
 			fprintf(f, "%s", optab[i->op].name);
-			/* Cproc-Linux patch: reproduce `volatile' */
+			/* reproduce `volatile' */
 			if (i->vol && (isload(i->op) || isstore(i->op)))
 				fprintf(f, " volatile");
 			if (req(i->to, R))

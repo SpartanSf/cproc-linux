@@ -1,61 +1,20 @@
 #include "all.h"
 #include <limits.h>
 
-/* Cproc-Linux patch: i386 instruction selection.
+/* i386 instruction selection.
  *
- * Design (v1):
+ * w: native 32-bit ops, with div edx:eax and shift %cl constraints
+ * exposed as in amd64/isel.c.  l: each Kl temp becomes a pair of Kw
+ * temps (lo, hi), expanded here into w sequences; mul/div/rem call the
+ * backend-emitted .Lqbe_*di3 helpers, never libc.  s/d: soft-float via
+ * zeh_* libcalls, with Ks reclassed to Kw (wasks[] remembers them).
  *
- * - w: native 32-bit instructions.  Register constraints
- *   for div (edx:eax) and variable shifts (%cl) are
- *   exposed exactly like amd64/isel.c does.
+ * Address chains (add/mul-by-const/shl-by-const, re-indexed from their
+ * pre-abi defs) fold into base+index*scale+disp Mem operands; nothing
+ * is RIP-relative.
  *
- * - l: every Kl temporary is represented by a pair of Kw
- *   temporaries (lo, hi), allocated up front for every Kl
- *   temp in the function (including Kl phis, which become
- *   pairs of Kw phis).  Kl operations are expanded here
- *   into w sequences:
- *     add/sub/and/or/xor   -- inline pair sequences
- *     neg                  -- inline
- *     shl/shr/sar by imm   -- inline (by register: error)
- *     mul                  -- call to the backend-emitted
- *                             helper .Lqbe_muldi3 (%eax:%edx
- *                             result via mull; see selpairmul.
- *                             Kw mul uses the generic
- *                             2-address imull)
- *     div/rem/udiv/urem    -- abs-value fixups + a call to
- *                             the backend-emitted unsigned
- *                             helpers .Lqbe_udivdi3 /
- *                             .Lqbe_umoddi3 (%eax:%edx
- *                             result), never a libc call
- *     comparisons          -- hi-word compare, lo-word
- *                             unsigned tie-break
- *     load/store/copy/addr -- half-word sequences
- *   Because the pair temporaries are ordinary w temps,
- *   the generic spiller/register allocator keeps them in
- *   registers or 4-byte stack slots as it sees fit; a Kl
- *   value therefore "lives in stack slots" whenever it
- *   is not in a register pair, and is always materialized
- *   as two w halves.  The abi.c Ocopy-to-%eax/%edx
- *   convention (one copy ins per half) is expanded here.
- *
- * - s/d: soft-float.  Kd temps reuse the Kl pair machinery;
- *   Ks temps are reclassed to Kw in a pre-pass (wasks[]
- *   remembers them so s arith still goes to libcalls);
- *   arith/conversions/compare lower to zeh_* libcalls in
- *   libc.a (softfloat.c); neg/casts are inline bit ops.
- *
- * - Addressing: load/store address temporaries are matched
- *   against add/mul-by-const/shl-by-const chains (the
- *   original, pre-abi defs are re-indexed at entry) and
- *   folded into a Mem operand: base + index*scale + disp,
- *   absolute symbol included.  No RIP-relative anything.
- *
- * Emission model (as in amd64/isel.c): blocks are processed
- * bottom-up and emit() prepends, so a sequence must be
- * emitted in reverse execution order.  ew() emits one w
- * instruction and fixes its operands; helpers that emit a
- * whole sequence (e.g. pairbin) follow the same rule.
- */
+ * Emission is bottom-up and emit() prepends, so each sequence is
+ * emitted in reverse execution order. */
 
 static Fn *curf;
 static Ref *pairlo, *pairhi; /* per original temp, Kl only */
@@ -141,24 +100,16 @@ hneedmark(Ref r)
 	return 0;
 }
 
-/* nonzero when the hi half of original temp tv is provably
- * dead: every use is as a load/store address (lo half only,
- * via getaddress folding) or feeds only Kl add/sub/and/or/
- * xor/copy/phi chains whose results are likewise dead-hi.
- * pairbin then skips the carry temp and hi adds; without
- * this, an unrolled byte copy (512 chained l pointer adds)
- * materializes ~1024 carry temps that spill to ~1024
- * distinct slots (spill.c never reuses slots), bloating
- * the frame by ~4 KiB and overflowing the kernel stack
- * on deep call chains (zf2_jhdr_csum via zf2_jcommit). */
+/* Nonzero when the hi half of original temp tv is dead: every use is a
+ * load/store address (lo half only) or a Kl add/sub/and/or/xor/copy/phi
+ * chain that is itself dead-hi.  Without this, long chained pointer adds
+ * materialize a carry temp per add, each spilling to a distinct slot and
+ * overflowing the kernel stack on deep call chains. */
 static int
 hidead(Ref tv)
 {
-	/* Cproc-Linux patch: Kl guard is load-bearing for Kd --
-	 * hineed never marks Kd temps, so without it hidead(Kd)
-	 * would always read true and pairbin-shaped paths would
-	 * silently drop the hi half.  Kd must never take a
-	 * skiphi path. */
+	/* Kl guard is load-bearing: hineed never marks Kd temps, so
+	 * hidead(Kd) would otherwise read true and drop the hi half. */
 	return rtype(tv) == RTmp && tv.val >= Tmp0
 		&& tv.val < norig && curf->tmp[tv.val].cls == Kl
 		&& !hineed[tv.val];
@@ -423,7 +374,7 @@ selpaircmp(Ins i, int cc)
 		pairlt(0, res, alo, ahi, blo, bhi);
 		break;
 	case Ciuge:
-		/* Cproc-Linux patch: a>=b is !(a<b): pairlt must
+		/* a>=b is !(a<b): pairlt must
 		 * NOT swap operands here (swapped+xor gives
 		 * a<=b -- miscompiled every Kl uge/sge check:
 		 * summarize_mmap len>=1024 and mark_range_free
@@ -444,7 +395,7 @@ selpaircmp(Ins i, int cc)
 		pairlt(1, res, alo, ahi, blo, bhi);
 		break;
 	case Cisge:
-		/* Cproc-Linux patch: see Ciuge above (a>=b signed
+		/* see Ciuge above (a>=b signed
 		 * is !(a<b); swapped+xor gave a<=b) */
 		ew(Oxor, i.to, res, getcon(1, curf));
 		pairlt(1, res, alo, ahi, blo, bhi);
@@ -569,25 +520,11 @@ selfloatcmp(Ins i, int kc, int cc)
 		w, nw, 0, res, R);
 }
 
-/* ---- l mul via backend helper ----
- *
- * IL mul on integers is the low 64 bits of the product
- * (identical for signed and unsigned operands), so no
- * sign fixup is needed.  Mirrors selpairdivmod's unsigned
- * path: the four operand halves are stored to a 16-byte
- * stack area, .Lqbe_muldi3 is called (cdecl, %eax:%edx
- * result lo:hi), and the halves are copied back.  Because
- * the operands are on the stack before the call and the
- * result is copied out of %eax:%edx immediately after it,
- * the allocator can never place a still-live operand in
- * %eax/%edx across the helper's mull sequence (the call
- * already clobbers all caller-saved registers, exactly as
- * for the div/rem helpers).  Inside the helper, hand asm
- * uses "mull" (%edx:%eax = %eax * operand) for the three
- * contributing partial products; ahi*bhi contributes only
- * bits >= 64 and is dropped.  The helper is printed once
- * by i386_emitfin() when i386_usemul is set.  Emission is
- * in reverse execution order (emit() prepends). */
+/* l mul via the backend-emitted .Lqbe_muldi3 helper.  IL mul is the low
+ * 64 bits for both signs.  Mirrors selpairdivmod: store the four operand
+ * halves to a 16-byte area, call (cdecl, %eax:%edx result), copy back, so
+ * no live operand can sit in %eax/%edx across the mull sequence.  Inside
+ * the helper ahi*bhi is dropped (contributes only bits >= 64). */
 extern int i386_usemul; /* defined in emit.c */
 static void
 selpairmul(Ins i)
@@ -635,7 +572,7 @@ selpairdivmod(Ins i, int isrem, int issigned)
 	dhi = pairhi[i.to.val];
 	hname = isrem ? ".Lqbe_umoddi3" : ".Lqbe_udivdi3";
 	base = ntmpw();
-	/* Cproc-Linux patch: the dividend and divisor sign
+	/* the dividend and divisor sign
 	 * masks must be distinct temporaries -- sharing
 	 * one made xor(maskn,maskd) always zero, so
 	 * signed div/rem never applied the sign fixup
@@ -755,16 +692,11 @@ matchrec(Ref r, Addr *a, int depth)
 			return matchrec(d->arg[0], a, depth+1)
 			&& matchrec(d->arg[1], a, depth+1);
 		case Ocopy:
-			/* Cproc-Linux patch: never fold an address
-			 * through a copy from a register.  ABI
-			 * lowering defines Kl temps by copies
-			 * from %eax/%edx (call results); folding
-			 * base=%eax would make the register --
-			 * not the temp -- live across blocks,
-			 * which spill/rega do not model (the
-			 * call that defined it is in another
-			 * block and clobbers registers).  Keep
-			 * the temp itself as the base. */
+			/* Never fold an address through a copy from a
+			 * register: ABI lowering defines Kl temps by
+			 * copies from %eax/%edx, and keeping the
+			 * register live across blocks is not modelled
+			 * by spill/rega. */
 			if (rtype(d->arg[0]) == RTmp
 			&& d->arg[0].val < Tmp0)
 				goto Base;
@@ -852,17 +784,11 @@ matchaddr(Ref r)
 	return MEM(curf->nmem-1);
 }
 
-/* ---- l shifts by register (backend helper) ----
- *
- * Mirrors selpairmul: operand halves and the low half
- * of the count are stored to a 16-byte stack area,
- * .Lqbe_shiftldi3 is called (cdecl; args lo, hi,
- * count, kind 0=shl/1=shr/2=sar; result %eax:%edx),
- * halves copied back.  The helper masks the count
- * to 6 bits (shifts by >=64 yield 0 resp. the sign,
- * per IL semantics) and is printed by emit.c when
- * i386_useshift is set.  Emission is in reverse
- * execution order. */
+/* l shifts by register via the backend-emitted .Lqbe_shiftldi3 helper.
+ * Mirrors selpairmul: store the operand halves and the count, call
+ * (args lo, hi, count, kind 0=shl/1=shr/2=sar; result %eax:%edx), copy
+ * back.  The helper masks the count to 6 bits and yields 0 or the sign
+ * for shifts >= 64, per IL semantics. */
 extern int i386_useshift; /* defined in emit.c */
 static void
 selpairshiftreg(Ins i, int op)
@@ -1021,7 +947,7 @@ selpairload(Ins i)
 		ii = ew(Oload, dhi, ahi, R);
 		ii->vol = i.vol;
 		if (needadd) {
-			/* Cproc-Linux patch: never use one Mem
+			/* never use one Mem
 			 * object in two instructions (the lo
 			 * load and this add): rega rewrites
 			 * Mem base/index in place, so the
@@ -1061,7 +987,7 @@ selpairstore(Ins i)
 	int needadd;
 	Ins *ii;
 
-	/* Cproc-Linux patch: storel ins carry cls Kw from the
+	/* storel ins carry cls Kw from the
 	 * parser, and copy propagation can substitute a
 	 * Kw temp (e.g. a compare result, zero-extended
 	 * in its register) for the original Kl temp.
@@ -1113,11 +1039,10 @@ selwdiv(Ins i)
 	 * from the unused result register; copy result.
 	 * Emission is the exact reverse.
 	 *
-	 * Cproc-Linux patch (mirrors amd64/isel.c): the dummy
-	 * copy from the unused result register and the
-	 * explicit Osign to=%edx,arg=%eax model the
-	 * implicit %eax/%edx definitions of idiv/cltd
-	 * for spill.c/rega.c.  Without them the defining
+	 * As in amd64/isel.c, the dummy copy from the unused result
+	 * register and the explicit Osign to=%edx,arg=%eax model the
+	 * implicit %eax/%edx definitions of idiv/cltd for
+	 * spill.c/rega.c.  Without them the defining
 	 * copy to %edx (unsigned) trips spill's "dead
 	 * reg" assert, %edx stays spuriously live before
 	 * cltd, and rega sees unmapped register uses. */
@@ -1632,11 +1557,10 @@ Generic:
 
 			cnt = i.arg[1];
 			dest = i.to;
-			/* exec: ecx=cnt; dest = arg0 shift
-			 * count; dummy copy from %ecx.
-			 * Cproc-Linux patch (mirrors amd64): the
-			 * dummy Ocopy to=R,arg=%ecx, executed
-			 * after the shift, makes rega map %ecx
+			/* exec: ecx=cnt; dest = arg0 shift count; dummy
+			 * copy from %ecx.  As in amd64, the dummy Ocopy
+			 * to=R,arg=%ecx executed after the shift makes
+			 * rega map %ecx
 			 * before it allocates the shift's %ecx
 			 * operand walking backwards. */
 			emit(Ocopy, Kw, R, TMP(RECX), R);

@@ -18,10 +18,9 @@
 
 #include "util.h"
 
-/* Cproc-Linux patch: Cproc-Linux libc has no PATH_MAX, <signal.h>, kill(),
- * strsignal(), mkstemp() or posix_spawn().  The driver is therefore
- * built on fork/execvp (both present), _USERLAND-guarded where the
- * host build keeps the upstream facility. */
+/* The guest libc has no PATH_MAX, <signal.h>, kill(), strsignal(),
+ * mkstemp() or posix_spawn(); the driver uses fork/execvp, with
+ * _USERLAND guards where the host build keeps the upstream facility. */
 #ifndef PATH_MAX
 #define PATH_MAX 256
 #endif
@@ -80,12 +79,9 @@ enum stage {
 
 #include "config.h"
 
-/* cproc-linux: the shared build/bin/cproc driver also serves static musl
- * builds when CPROC_MUSL_PREFIX points at the musl install prefix
- * (build/musl).  It then preprocesses with the sibling cpp using
- * -nostdinc/__cproc__, enables long double as double for cproc-qbe, and
- * links with the musl crt/libc via host GNU ld.  No private driver copy
- * is built. */
+/* With CPROC_MUSL_PREFIX set, the same driver also serves static musl
+ * builds: sibling cpp with -nostdinc/__cproc__, long double as double
+ * for cproc-qbe, and musl crt/libc linked by host GNU ld. */
 static const char *const *active_startfiles = startfiles;
 static size_t active_nstartfiles = countof(startfiles);
 static const char *const *active_endfiles = endfiles;
@@ -235,8 +231,8 @@ spawn(pid_t *pid, struct array *args)
 			fprintf(stderr, " %s", *arg);
 		fputc('\n', stderr);
 	}
-	/* Cproc-Linux patch: fork/execvp instead of posix_spawnp (no
-	 * posix_spawn in Cproc-Linux libc).  Returns errno value or 0. */
+	/* No posix_spawn in the guest libc: fork/execvp.
+	 * Returns an errno value or 0. */
 	child = fork();
 	if (child < 0)
 		return errno;
@@ -265,8 +261,8 @@ spawnphase(struct stageinfo *phase, int *fd, char *input, char *output, bool las
 	if (!last && pipe(pipefd) < 0)
 		return errno;
 
-	/* Cproc-Linux patch: fork + dup2 + execvp instead of
-	 * posix_spawn_file_actions (absent in Cproc-Linux libc). */
+	/* No posix_spawn_file_actions in the guest libc:
+	 * fork + dup2 + execvp. */
 	if (flags.verbose) {
 		char **arg;
 
@@ -400,9 +396,9 @@ kill:
 					if (stages[i].pid)
 						kill(stages[i].pid, SIGTERM);
 #else
-					/* Cproc-Linux patch: no kill(2)/signals by
-					 * design (notes via ctl files); the
-					 * sibling stages exit on broken pipe. */
+					/* No kill(2)/signals by design (notes
+					 * via ctl files); sibling stages exit
+					 * on a broken pipe. */
 					(void)i;
 #endif
 				}
@@ -484,9 +480,8 @@ compilecommand(char *arg)
 #ifndef _USERLAND
 	n = readlink("/proc/self/exe", self, sizeof(self) - 5);
 #else
-	/* Cproc-Linux patch: no readlink() in libc; fall through to the
-	 * argv[0]+"-qbe" rule (/bin/cproc -> /bin/cproc-qbe, or
-	 * PATH lookup of cproc-qbe when invoked as bare `cproc`). */
+	/* No readlink() in the guest libc; use the argv[0]+"-qbe" rule
+	 * (/bin/cproc -> /bin/cproc-qbe, or PATH lookup for bare `cproc`). */
 	n = -1;
 #endif
 	if (n == (size_t)-1) {
@@ -519,7 +514,7 @@ main(int argc, char *argv[])
 	struct array inputs = {0}, *cmd;
 	struct input *input;
 	size_t i;
-	int nosse = 0; /* Cproc-Linux patch: -mno-sse -> qbe -no-sse */
+	int nosse = 0; /* -mno-sse -> qbe -no-sse */
 	int dep_md = 0, dep_has_mf = 0, dep_has_mt = 0;
 
 	argv0 = progname(argv[0], "cproc");
@@ -607,10 +602,8 @@ main(int argc, char *argv[])
 	} else {
 		fatal("unsupported target '%s'", active_target);
 	}
-	/* Cproc-Linux patch: the -t <arch> additions are deferred until
-	 * after argument parsing (see the cmdbase loop below) so a
-	 * runtime -m32/-m64 can override the config.h-baked target —
-	 * the same /bin/cproc binary serves both x86 flavours. */
+	/* -t is emitted after argument parsing so a runtime -m32/-m64 can
+	 * override the config.h-baked target. */
 
 	for (;;) {
 ignore:
@@ -661,7 +654,7 @@ ignore:
 			/* pass through to the preprocessor, it may
 			 * affect its default definitions */
 			arrayaddptr(&stages[PREPROCESS].cmd, arg);
-			/* cproc-linux: tell cproc-qbe whether C23-only keywords
+			/* tell cproc-qbe whether C23-only keywords
 			 * are keywords (gnu23/c23 default) or identifiers. */
 			if (strstr(arg, "11") || strstr(arg, "17") || strstr(arg, "99")) {
 				arrayaddptr(&stages[COMPILE].cmd, "-s");
@@ -718,15 +711,11 @@ ignore:
 				input->stages = 1<<LINK;
 				break;
 			case 'm':
-				/* Cproc-Linux patch: runtime word-size selection.
-				 * -m32 retargets this (x86_64-baked) driver to
-				 * the ILP32 i386 target: cproc-qbe -t i386,
-				 * qbe -t i386, ld -m elf_i386, and preprocess-
-				 * or defines swapped from the config.h LP64
-				 * set to the i386 set (cpp applies -U after
-				 * -D regardless of order; -m32 also makes
-				 * cpp.c itself define __i386__/__ILP32__).
-				 * -m64 selects the baked x86_64 defaults. */
+				/* -m32 retargets the x86_64-baked driver to
+				 * i386: cproc-qbe/qbe -t i386, ld -m elf_i386,
+				 * cproc-as -32, and the LP64 preprocessor
+				 * defines swapped for the i386 set.  -m64
+				 * selects the baked x86_64 defaults. */
 				if (strcmp(arg, "-mno-sse") == 0) {
 					nosse = 1;
 				} else if (strcmp(arg, "-m32") == 0) {
@@ -757,22 +746,12 @@ ignore:
 					    strcmp(*(char **)((char *)stages[LINK].cmd.val + 2*sizeof(char *)), "elf_x86_64") == 0)
 						*(char **)((char *)stages[LINK].cmd.val + 2*sizeof(char *)) = "elf_i386";
 				} else if (strcmp(arg, "-mriscv") == 0) {
-					/* Cproc-Linux patch: runtime riscv64 selection
-					 * (stage S5), mirroring the -m32 arm above:
-					 * cproc-qbe -t riscv64, qbe -t rv64, and
-					 * the preprocessor define set swapped from
-					 * the config.h x86_64 baseline to the riscv64
-					 * set (Makefile KERN_CPPFLAGS riscv branch;
-					 * LP64/__SIZEOF_*=8 are already in the baked
-					 * baseline, cpp applies -U after its -D).
-					 * The assemble stage gets -mriscv so cproc-as
-					 * forwards it to `as -mriscv` (asstdin.c mode
-					 * wiring lands with the guest riscv build,
-					 * stage S6).  The link stage swaps both the
-					 * emulation (elf_x86_64 -> elf64lriscv,
-					 * accepted by ld.c alongside -mriscv) and
-					 * the script (/usr/lib/user.ld ->
-					 * /usr/lib/user_riscv.ld). */
+					/* -mriscv retargets to riscv64: qbe
+					 * -t rv64, the x86_64 defines swapped
+					 * for the riscv64 set, cproc-as -mriscv
+					 * (asstdin.c), and the link emulation/
+					 * script switched to elf64lriscv and
+					 * user_riscv.ld. */
 					static const char *const pprv[] = {
 						"-U", "__x86_64__",
 						"-U", "__amd64__",
@@ -902,8 +881,7 @@ ignore:
 		}
 	}
 
-	/* Cproc-Linux patch: emit the (possibly -m32/-m64-overridden) target
-	 * selection now that parsing is done. */
+	/* Emit the final target selection after argument parsing. */
 	arrayaddptr(&stages[COMPILE].cmd, "-t");
 	arrayaddptr(&stages[COMPILE].cmd, arch);
 	arrayaddptr(&stages[CODEGEN].cmd, "-t");

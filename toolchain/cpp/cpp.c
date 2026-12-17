@@ -1,12 +1,10 @@
 /*
- * Cproc-Linux C Preprocessor (the cproc driver's preprocessor).
+ * Cproc-Linux C preprocessor (the cproc driver's preprocessor).
  *
- * Goal 36 fragility audit (see GOAL36-NOTES.md): the macro table is
- * dynamically grown (it was a fixed 512 entries that sys/main.c
- * overflowed); identifiers longer than the fixed scratch buffers are a
- * loud error, never a silent truncation; #elif/#elifdef/#elifndef,
- * #error, #warning, #pragma (ignored), #include_next and
- * __has_include() in #if are supported.
+ * The macro table grows dynamically; over-long identifiers are a loud
+ * error, never a silent truncation.  Supports #elif/#elifdef/#elifndef,
+ * #error, #warning, #pragma (ignored), #include_next and __has_include()
+ * in #if.
  */
 
 #include "cpp.h"
@@ -65,18 +63,12 @@ static int         cpp_unterminated = 0;
 static int         cpp_expand_top = 0;
 
 /*
- * Include search chain.  cpp_main supplies every directory (including the
- * built-in system directories) in cpp_opts, tagged with an
- * include class.  The chain puts the classes in GCC order regardless of
- * where they appeared on the command line:
- *
- *   quoted: dir of the including file, -iquote, -I, -isystem/system,
- *           -idirafter
- *   angle:  -I, -isystem/system, -idirafter
- *
- * Every opened file remembers its position in the chain so #include_next
- * continues after the directory that supplied it, including when the
- * header was itself reached through #include_next.
+ * Include search chain.  cpp_main supplies all directories in cpp_opts
+ * tagged by class; the chain orders them as GCC does:
+ *   quoted: dir of the including file, -iquote, -I, -isystem, -idirafter
+ *   angle:  -I, -isystem, -idirafter
+ * Each opened file remembers its chain position so #include_next resumes
+ * after the directory that supplied it.
  */
 struct incchain {
     const char *dir;
@@ -238,7 +230,7 @@ static inline void sb_adds(struct sbuf *sb, const char *s)
     if (n != 0) sb_addn(sb, s, n);
 }
 
-/* cproc-linux: text-based preprocessing must not let adjacent tokens
+/* text-based preprocessing must not let adjacent tokens
  * from a macro expansion merge with surrounding tokens when cproc later
  * re-lexes the expanded text (e.g. ABMON_1+tm or D(0xe) expanding to
  * 0xe+16). Keep the tokens separate with a space when tokenizing the
@@ -359,17 +351,9 @@ static char *read_file_text(const char *path)
     return sb.data;
 }
 
-/*
- * Macro lookup index: a linear scan over all defined macros was run for
- * every identifier in the input, which is quadratic on include-heavy
- * translation units (tls.c preprocessed in ~9 s in-guest).  A small open
- * hash table over indices makes lookups near-constant; the table is
- * rebuilt whenever the macro set changes (definitions are rare compared
- * with identifier lookups).
- */
-/* cproc-linux: dynamically sized macro hash table (the original fixed
- * 1024-slot table overflowed on Linux headers, whose >1024 macros made
- * macro_index_rebuild() loop forever). */
+/* Macro lookup index.  A linear scan per identifier is quadratic on
+ * include-heavy input, so use a dynamically sized open hash table over
+ * indices, rebuilt whenever the macro set changes. */
 static int *macro_hash = NULL;            /* -1 empty, else index */
 static size_t macro_hash_size = 0;
 static int macro_hash_ready = 0;
@@ -741,10 +725,7 @@ static void read_cpp_ident(const char **pp, char *buf, size_t bufsz)
 /* -------------------------------------------------------------------------
  * Multiple-include guard cache.
  *
- * Kernel headers are wrapped in `#ifndef GUARD / #define GUARD ... #endif`
- * and are included over and over in one TU.  Re-reading and re-cleaning the
- * whole file only to skip every line as inactive is expensive.  Detect
- * simple full-file guards once and, while the guard macro is defined,
+ * Detect a simple full-file guard once; while the guard macro is defined,
  * reproduce the skipped file's output (one newline per logical line)
  * without opening it.
  * ------------------------------------------------------------------------- */
@@ -1026,18 +1007,11 @@ static char *expand_text_at(const char *input, int base_line,
                             const size_t *brk, int nbrk);
 static char *expand_text(const char *input);
 
-/*
- * The _Pragma operator (C99 6.10.9) is evaluated during preprocessing and
- * produces no tokens: _Pragma("...") behaves like #pragma <destringized
- * text>.  This dialect accepts and ignores every pragma (#pragma handling
- * below does the same), so the operator only has to be recognised and
- * removed from the fully expanded output line.
- *
- * The line is compacted in place.  String and character literals are
- * copied verbatim, so the text of a stringified _Pragma is left alone, and
- * a single space is left behind so neighbouring tokens cannot merge (e.g.
- * "a _Pragma("...") b" must stay two tokens).
- */
+/* _Pragma("...") is evaluated during preprocessing and produces no
+ * tokens.  Every pragma is accepted and ignored, so the operator is only
+ * recognised and removed from the expanded output line.  The line is
+ * compacted in place; string and character literals are copied verbatim
+ * and one space is left so neighbouring tokens cannot merge. */
 static void
 strip_pragmas(char *s)
 {
@@ -1109,7 +1083,7 @@ strip_pragmas(char *s)
     *w = '\0';
 }
 
-/* cproc-linux: track macros expanded while prescanning a function-like
+/* track macros expanded while prescanning a function-like
  * macro argument.  Argument expansion results are substituted into the
  * replacement list and rescanned; if a macro that was already expanded
  * still appears in that result (e.g. a self-referential object macro
@@ -1206,7 +1180,7 @@ expand_arg_for_subst(const struct macro_arg *arg)
     return ex;
 }
 
-/* cproc-linux: rescan boundary between a macro expansion and the
+/* rescan boundary between a macro expansion and the
  * following input tokens.  Needed for the common idiom
  * CONCATENATE(name_, N)(args) where a function-like macro name is
  * produced at the end of an expansion and its '(' comes from the

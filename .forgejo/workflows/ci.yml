@@ -1,0 +1,30 @@
+# Codeberg/Forgejo Actions example (also works with Gitea's runner using
+# .gitea/workflows/ci.yml).  Adjust `runs-on` to the label your instance
+# exposes; `docker` is the common default for container jobs.
+#
+# This example runs the fast, QEMU-free job only.  To add the kernel job on
+# a runner with enough disk and QEMU, copy the kernel-6.12 job from
+# .github/workflows/ci.yml and install qemu-system-x86 in the container.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  fast:
+    name: fast (no QEMU)
+    runs-on: docker
+    container: debian:stable-slim
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential binutils libc6-dev xz-utils bzip2 cpio curl \
+            ca-certificates patch file
+      - name: Toolchain, self-tests, golden, QBE
+        run: sh ci/check.sh --fast

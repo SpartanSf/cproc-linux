@@ -99,10 +99,10 @@ OP(ICOPY,    "copy")
 /* call */
 OP(ICALL,    "call")
 
-/* cproc-linux: no-code compiler/memory barrier */
+/* no-code compiler/memory barrier */
 OP(IBARRIER, "barrier")
 
-/* cproc-linux: native inline-asm memory operation lowering */
+/* native inline-asm memory operation lowering */
 OP(IADDMB,   "addmb")
 OP(IADDMW,   "addmw")
 OP(IADDML,   "addml")

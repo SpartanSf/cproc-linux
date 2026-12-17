@@ -303,7 +303,7 @@ copyref(Fn *fn, Blk *b, Ins *i)
 	int64_t v;
 	int w, z;
 
-	/* Cproc-Linux patch: volatile accesses are never
+	/* volatile accesses are never
 	 * copy-eliminated (defense in depth; GVN already
 	 * skips pinned loads/stores before calling). */
 	if (i->vol)

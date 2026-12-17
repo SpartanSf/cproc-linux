@@ -1,13 +1,9 @@
-/* Functional check for the Linux kernel's x86 SIMD crypto primitives.
+/* Functional check for the kernel's x86 SIMD crypto primitives: link the
+ * objects the 7.4 build produced (lib/crypto/x86/*.o) against a host
+ * SHA-256/BLAKE2s reference and compare digests for 1..40 blocks.
  *
- * The objects are the ones the kernel build produced with the replacement
- * assembler (build/src/linux-7.4-rc7/lib/crypto/x86/*.o), so this links the
- * real sha256-ssse3/avx/avx2/ni and blake2s-core code against a host
- * reference implementation of SHA-256 and BLAKE2s and compares digests for
- * 1..40 blocks.
- *
- * Run through tests/asm_kernel_simd.sh (needs a completed 7.4 kernel
- * verifier build); the host CPU must support the instructions it executes.
+ * Run through tests/asm_kernel_simd.sh (needs a completed 7.4 verifier
+ * build); the host CPU must support the instructions executed.
  */
 #include <stdint.h>
 #include <stdio.h>

@@ -1,10 +1,8 @@
 /*
  * __int128: frontend type, 64<->128 conversions, arithmetic, comparisons,
- * the two-word aggregate ABI, and 16-byte memory operands.
- *
- * Exits non-zero on any mismatch, so self-test.sh can just run it.
- *
- * Deliberately no <stdio.h>: host glibc headers are not cproc-parseable.
+ * the two-word aggregate ABI and 16-byte memory operands.  Exits non-zero
+ * on any mismatch.  No <stdio.h>: host glibc headers are not
+ * cproc-parseable.
  */
 extern int printf(const char *, ...);
 extern void *memset(void *, int, unsigned long);

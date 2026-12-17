@@ -1,22 +1,11 @@
 /*
- * Standalone `cpp` driver: a tiny main() around Cproc-Linux's cpp.c
- * (cpp_preprocess) so the cproc driver (usr/toolchain/cproc/),
- * whose config.h names /bin/cpp as its preprocesscmd, can
- * preprocess C to stdout (or -o file).
+ * Standalone cpp driver: main() around cpp_preprocess() from cpp.c, which
+ * the cproc config names as /bin/cpp.
  *
- * cpp.c itself has no main(); it expects the globals opt_64 and
- * opt_signed_char (declared in cpp.h, defined below) and exports
- * cpp_preprocess(path, opts) which returns
- * the preprocessed text in memory.  This wrapper supplies those
- * globals and translates the cproc-driver flag dialect
- * (-undef, -std=*, -P, ...) onto cpp_opts.
- *
- * Dependency-generation options (-M/-MM/-MD/-MMD, -MF, -MT, -MQ,
- * -MP, -MG) are handled by cpp.c while the input is preprocessed.
- * -dM returns the macro table as #define lines instead of source.
- *
- * Input "-" (or no input file) is read from stdin via a temp file,
- * because cpp_preprocess takes a path.
+ * cpp.c has no main(); this wrapper defines its option globals and maps
+ * the driver flag dialect (-undef, -std=*, -P, -M/-MM/-MD/-MMD, -MF,
+ * -MT, -MQ, -MP, -MG, -dM, ...) onto cpp_opts.  Input "-" is copied to
+ * a temp file because cpp_preprocess() takes a path.
  */
 #include "cpp.h"
 #include <errno.h>

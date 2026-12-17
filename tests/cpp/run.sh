@@ -1,5 +1,5 @@
 #!/bin/sh
-# Standalone preprocessor conformance checks for the wave-3 fixes.
+# Standalone preprocessor conformance checks.
 #
 # Every check compares the standalone cpp's output with GCC's, except
 # where GCC has no equivalent mode (-nostdinc with a staged sysroot,

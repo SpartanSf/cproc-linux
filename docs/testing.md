@@ -76,7 +76,7 @@ On the 0.3.6 baseline the script prints:
 self-test: 205 passed, 0 failed
 ```
 
-The 160 assertions cover:
+The 205 assertions cover:
 
 - **Compiler/frontend regressions through `cproc`** — ranges/designators,
   overflow, statement expressions and evaluation order, `__auto_type`,
@@ -168,8 +168,16 @@ The automated path:
 Each script downloads the pinned tarball into `build/src/`, checks its
 SHA-256, re-extracts, applies no kernel source patch (the compatibility
 patch files are empty), runs `olddefconfig`, builds `bzImage` with the
-GCC-free path, builds a smoke initramfs, boots it in QEMU, and exits 0 only
-on `CPROC_BOOT: RESULT OK`.
+GCC-free path, builds a smoke initramfs, boots it in QEMU, and (by default)
+exits 0 only on `CPROC_BOOT: RESULT OK`.
+
+CI can run the same verifiers with `CPROC_NO_BOOT=1` (useful on runners
+without QEMU), and the no-compiler container demo does. That mode stops
+after the GCC-free build and compile-record gates: it needs no QEMU and no
+static host compiler, but it does not claim a boot. Use
+`ci/check.sh --kernel 6.12.122 --boot` (or `--all --boot`) for the full
+assertion; see [`ci/README.md`](../ci/README.md) and
+[`tools/container/README.md`](../tools/container/README.md).
 
 Both verifiers pass `CPROC_RECORD` to `cc-cproc` and require a non-empty
 per-file TSV record. The 7.4-rc7 verifier additionally sets

@@ -158,7 +158,7 @@ parseattr(struct scope *s, struct attr *a, enum attrkind allowed, enum attrprefi
 	if (kind) {
 		/* Enforce placement constraints where a caller supplies a
 		 * meaningful allowed mask; callers passing 0 accept known
-		 * cproc-linux extension attributes in declaration positions. */
+		 * GNU extension attributes in declaration positions. */
 		if (allowed && !(kind & allowed))
 			error(&tok.loc, "%sattribute '%s' is not supported here",
 			      prefixname, name);

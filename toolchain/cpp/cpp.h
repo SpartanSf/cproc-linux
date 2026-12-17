@@ -37,7 +37,6 @@ struct cpp_opts {
      * express interleaving. */
     const char **def_order;
     int         ndef_order;
-    /* cproc-linux additions */
     const char **preincludes;
     int         npreincludes;
     int         nostdinc;

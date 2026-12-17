@@ -1,12 +1,10 @@
-/* Runtime check for tests/asm_simd.S: exercises instructions the
- * replacement assembler gained for the kernel's SIMD crypto code and
- * verifies the results against plain C.  Freestanding on purpose (no
- * <stdio.h>): glibc's floatn headers are outside what cproc supports, and
- * the existing regression tests only report through exit codes anyway.
+/* Runtime check for tests/asm_simd.S: SIMD instructions added for the
+ * kernel's crypto code, verified against plain C.  Freestanding (no
+ * <stdio.h>): host glibc floatn headers are not cproc-parseable.
  *
  * usage: asm_simd [features]
- *   features is a comma-separated list of CPU features the caller found in
- *   /proc/cpuinfo ("bmi2", "avx2"); missing features skip those checks.
+ *   comma-separated CPU features found in /proc/cpuinfo ("bmi2", "avx2");
+ *   missing features skip those checks.
  *
  * exit codes: 1 pshufb/paddd/psrld/pslld, 2 palignr, 3 pshufd/punpckldq,
  *             4 rorx, 5 bswap, 6 AVX2 vpaddd/vperm2i128.

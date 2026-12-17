@@ -208,7 +208,7 @@ limit2(BSet *b1, int k1, int k2, BSet *f)
 	bscopy(b2, b1);
 	bsinter(b1, mask[0]);
 	bsinter(b2, mask[1]);
-	/* Cproc-Linux patch: keep one register of each class free as
+	/* keep one register of each class free as
 	 * rega scratch.  Spill's kept set is not the whole story
 	 * for rega: at an instruction rega must also materialize
 	 * the defining temporary at its spill store (and, for a
@@ -329,20 +329,14 @@ merge(BSet *u, Blk *bu, BSet *v, Blk *bv)
 				bsset(u, t);
 }
 
-/* Post-pass spill-slot compaction (Cproc-Linux).
- * slot() above bump-allocates a fresh word (or aligned pair)
- * for every spilled temporary for the whole function and
- * never reuses one.  After the main spill loop has run --
- * with slot() and limit2() untouched --
- * temporaries whose live intervals (computed at spill()
- * entry from the pristine in/out sets, before the main
- * loop clobbers b->in/b->out) do not overlap may share a
- * slot word.  A linear scan over those intervals recolors
- * the words >= locs; any irregularity bails to the exact
- * original (identity) frame.  Wide temporaries keep an
- * even offset from locs, preserving slot()'s slot8 parity
- * invariant (see the alignment formula at the end of
- * spill()). */
+/* Post-pass spill-slot compaction.
+ *
+ * slot() bump-allocates a word (or aligned pair) per spilled temporary
+ * and never reuses one, so many frames are far larger than needed.  With
+ * slot()/limit2() untouched, recolour words >= locs among temporaries
+ * whose live intervals (computed at spill() entry from pristine in/out
+ * sets) do not overlap; any irregularity bails to the original frame.
+ * Wide temporaries keep an even offset to preserve slot8 parity. */
 struct Cent {
 	int t, start, end, oldrel, newrel, width;
 };

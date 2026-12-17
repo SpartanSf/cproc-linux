@@ -201,7 +201,7 @@ listremove(struct list *list)
 	list->next = list->prev = NULL;
 }
 
-/* Cproc-Linux patch: strtod replacement for the no-libc guest build.
+/* strtod replacement for the no-libc guest build.
  * Host builds use the C library's correctly-rounded strtod.  The
  * fallback (used only when _USERLAND is defined) parses decimal and hex
  * floats plus inf/nan words, tracking a bounded mantissa and separate
@@ -421,9 +421,3 @@ cproc_strtod(const char *s, char **endptr)
 	return val;
 }
 #endif /* CPROC_NO_FLOAT */
-
-/* Cproc-Linux patch: the old local __assert_fail fallback lived here.  It is
- * gone because Cproc-Linux now ships a real <assert.h> and libc provides
- * __assert_fail (usr/include/assert.h, usr/lib/libc/assert.c); a second
- * definition here would collide with the library one at link time and
- * disagree with the declared 3-argument signature. */

@@ -97,6 +97,28 @@ compiler identity expected by Linux Kbuild. See
 [docs/building.md](docs/building.md) for prerequisites, environment
 variables, PGO, and replacement-binutils usage.
 
+## Demos, CI, and releases
+
+- **No-compiler container demo:** `tools/container/run.sh` builds Linux
+  6.12.122 and 7.4-rc7 inside a Debian image that has no compiler
+  executables (the toolchain is prebuilt in a separate builder stage),
+  then boots both kernels on the host. See
+  [tools/container/README.md](tools/container/README.md).
+- **CI:** `ci/check.sh --fast` builds the toolchain and replacement
+  binutils, then runs the self-tests, cproc golden suite, and QBE suite
+  without QEMU. `ci/check.sh --kernel 6.12.122 --boot` (or `--all`) runs
+  the repository verifiers on a fresh checkout. GitHub Actions and
+  Codeberg/Forgejo examples are in [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
+  and [`.forgejo/workflows/ci.yml`](.forgejo/workflows/ci.yml); see
+  [ci/README.md](ci/README.md).
+- **Release archive:** `tools/make-release.sh` writes a versioned source
+  tarball, SHA-256 file, and manifest under `dist/`, refusing a dirty tree
+  unless `--allow-dirty` is given. It never publishes. See
+  [DEMO.md](DEMO.md).
+
+Bootstrap still needs a host C compiler: only the kernel, musl, and BusyBox
+C code are compiled without GCC or Clang.
+
 ## Compiling Linux with Cproc-Linux
 
 Cproc-Linux compiles the kernel's target C, its native host tools, and
@@ -255,12 +277,14 @@ explicit non-claims.
 
 ```text
 README.md                 Project overview, quick start, headline results
+DEMO.md                   Demo, CI, and release checklist pointers
 VERSION                   Canonical project version (0.3.6)
 LICENSE                   Licensing overview for the combined project
 THIRD_PARTY_NOTICES.md    Upstream cproc/QBE licenses and fork lineage
 CHANGELOG.md              0.3.6 release notes
 assets/                   SVG brand mark and wordmark
 docs/                     Architecture, building, testing, status, branding, attribution
+ci/                       Provider-neutral CI entry point + forge examples
 toolchain/
   cproc/                  Vendored cproc frontend + fork patches (ISC)
   qbe/                    Vendored QBE backend + fork patches (MIT)
@@ -268,6 +292,8 @@ toolchain/
   binutils/               x86_64/ELF as, ld, ar, nm, objcopy, readelf replacements
   inc/                    Minimal freestanding headers for the guest path
 tools/                    Build/driver/kernel/userland/system scripts and patches
+  container/              No-compiler Debian image demo (Dockerfile + README)
+  make-release.sh         Versioned source archive, SHA-256, manifest
 tests/                    Compiler/driver self-tests (205 assertions)
 tests/musl/               musl userland test programs (verify-musl.sh)
 configs/                  Canonical kernel configs (6.12.122 baseline)
@@ -284,6 +310,9 @@ configs/                  Canonical kernel configs (6.12.122 baseline)
 - `build-busybox.sh` — build static BusyBox with cproc + musl.
 - `build-system.sh`, `verify-system.sh` — assemble and boot the full
   cproc kernel + musl + BusyBox system.
+- `container/` — no-compiler Debian image demo for both verified kernels.
+- `make-release.sh` — versioned source archive, SHA-256, and manifest
+  (manual publish only).
 
 The generated `build/` directory (host tools, binutils, downloaded sources,
 kernel outputs, musl/BusyBox, initramfs, boot logs) and the generated
@@ -292,6 +321,7 @@ kernel outputs, musl/BusyBox, initramfs, boot logs) and the generated
 
 ## Documentation
 
+- [DEMO.md](DEMO.md) — container demo, CI, and release-script pointers.
 - [docs/architecture.md](docs/architecture.md) — pipeline, components, and
   the GCC-free kernel/userland paths.
 - [docs/building.md](docs/building.md) — building the toolchain, musl,

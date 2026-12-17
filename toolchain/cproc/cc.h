@@ -24,7 +24,7 @@ struct token {
 	bool hide;
 	/* whether or not the token was preceeded by a space */
 	bool space;
-	/* cproc-linux: capture generation that already recorded this token */
+	/* capture generation that already recorded this token */
 	unsigned recgen;
 	struct location loc;
 	char *lit;
@@ -213,7 +213,7 @@ struct decl {
 	char *asmname;
 	char *regname; /* GNU register variable binding (asm("reg")) */
 	struct decl *cleanupfn; /* GNU cleanup attribute function */
-	/* cproc-linux: GNU attribute state for so far supported semantics */
+	/* GNU attribute state for so far supported semantics */
 	char *section;
 	char *aliasname;
 	bool weak;
@@ -229,13 +229,11 @@ struct decl {
 			int align;
 			enum storageduration storage;
 			/*
-			 * cproc-linux: automatic scalar objects whose initializer
-			 * is an integer/pointer constant.  Used to satisfy asm "i"
-			 * immediate operands that GCC folds after inlining (the
-			 * kernel relies on this for WARN flag words).  A read is
-			 * only folded while the object has never been assigned or
-			 * has had its address taken; asmimmcheck() verifies that
-			 * at the end of the function.
+			 * automatic scalar with a constant initializer,
+			 * used for asm "i" operands that GCC folds after
+			 * inlining (kernel WARN flag words).  Folding
+			 * requires no assignment or address-taken use;
+			 * asmimmcheck() verifies at function end.
 			 */
 			bool constinit_valid;
 			bool modified;
@@ -258,7 +256,7 @@ struct decl {
 		struct {
 			/* the function might have an "inline definition" (C11 6.7.4p7) */
 			bool inlinedefn;
-			bool inlineonly; /* cproc-linux: inline-only definition (capture/filter unused) */
+			bool inlineonly; /* inline-only definition (capture/filter unused) */
 			bool inlinefn;   /* declared with inline keyword */
 			bool alwaysinline; /* __attribute__((always_inline)) */
 			bool noinlineattr; /* __attribute__((noinline)) */
@@ -267,7 +265,7 @@ struct decl {
 			bool constret_void;
 			unsigned long long constret_val;
 			bool isnoreturn;
-			/* cproc-linux: captured body tokens and parameter
+			/* captured body tokens and parameter
 			 * constant requirements for frontend inlining */
 			struct token *bodytoks;
 			size_t nbodytoks;
@@ -299,7 +297,7 @@ struct cleanup {
 struct scope {
 	struct map tags;
 	struct map decls;
-	struct map labels; /* cproc-linux: GNU __label__ block-scoped labels */
+	struct map labels; /* GNU __label__ block-scoped labels */
 	struct block *breaklabel;
 	struct block *continuelabel;
 	struct scope *breakscope;
@@ -399,7 +397,7 @@ struct expr {
 	} u;
 	/* upper 64 bits of a PROPINT128 integer constant */
 	unsigned long long consthi;
-	/* cproc-linux: constant produced by substituting an inlined
+	/* constant produced by substituting an inlined
 	 * parameter, so __builtin_constant_p keeps its original value */
 	bool inlparam;
 };
@@ -496,7 +494,7 @@ extern const struct target *targ;
 extern struct type *cproc_typewchar;
 extern bool cproc_unsigned_char;
 extern bool cproc_short_wchar;
-/* cproc-linux: when true (selected by -std=c11/gnu11), C23-only keywords
+/* when true (selected by -std=c11/gnu11), C23-only keywords
  * lex as ordinary identifiers so Linux gnu11 headers (bool/true/false
  * typedefs/enums) parse. */
 extern bool stdc11;

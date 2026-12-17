@@ -1,11 +1,8 @@
 /*
- * Single-call-site inlining of a large local function.
- *
- * A function with one call site in the translation unit is not duplicated
- * by inlining, so QBE inlines it even when it is larger than the usual
- * size limit (the "called once" heuristic).  That is what lets constant
- * arguments reach branches deep in a helper, so the dead branch below
- * disappears and the reference to the undefined `dead_reference` with it.
+ * A local function with one call site is not duplicated by inlining, so
+ * QBE inlines it even above the size limit.  Constant arguments then reach
+ * branches deep in the helper, and the dead branch (with its reference to
+ * undefined `dead_reference`) disappears.
  */
 extern int dead_reference(void);
 

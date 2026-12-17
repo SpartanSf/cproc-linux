@@ -22,7 +22,7 @@ struct outbuf {
 };
 static struct outbuf *out;
 
-/* cproc-linux: active frontend inline-expansion context (see stmt.c) */
+/* active frontend inline-expansion context (see stmt.c) */
 struct inlctx *inlcur;
 
 struct asmimm {
@@ -180,7 +180,7 @@ struct qbetype {
 struct inst {
 	enum instkind kind;
 	int class;
-	int vol;	/* Cproc-Linux patch: emit the QBE `volatile` keyword */
+	int vol;	/* emit the QBE `volatile` keyword */
 	struct value res, *arg[2];
 };
 
@@ -301,7 +301,7 @@ struct func {
 	bool hasvolatileasm;
 };
 
-/* Cproc-Linux patch: pointer class in emitted IL is 'l' on every target —
+/* pointer class in emitted IL is 'l' on every target —
  * QBE's IL type system fixes alloc results and load/store addresses
  * at Kl (parse.c optab: alloc4 T(e,l,...), load argcls m=Kl), even on
  * i386 where an l temp is a register pair whose low half carries the
@@ -458,18 +458,12 @@ qbetype(struct type *t)
 		return l;
 	if (!(t->prop & PROPSCALAR))
 		return l;
-	/* Cproc-Linux patch: on an ILP32 target (frontend pointer size 4) a
-	 * pointer VALUE is a w-class temp — loadw/storew width, w data
-	 * class (struct layouts stay 4-byte-per-pointer), and w
-	 * function params/returns/call args so pointers occupy single
-	 * 4-byte SysV stack slots at asm boundaries (asmhelp.S helpers
-	 * like __sync_lock_test_and_set(ptr, val) read val at esp+8;
-	 * an l-class pointer arg would put val at esp+12 and the high
-	 * half of the pointer where val belongs).  Addresses proper
-	 * (alloc results, globals, member addresses) remain Kl temps;
-	 * dereference sites extuw a w pointer value to Kl (TMUL in
-	 * funcexpr/funclval), and Kl temps are usable as Kw operands
-	 * anywhere (usecheck), so mixed sites stay consistent. */
+	/* On ILP32 a pointer value is a w-class temp: loadw/storew, w
+	 * data class, and w params/returns/args so it occupies a single
+	 * 4-byte SysV stack slot (asm helpers read val at esp+8; an
+	 * l-class pointer would shift it to esp+12).  Addresses proper
+	 * (alloc results, globals, member addresses) remain Kl;
+	 * dereference sites extuw a w pointer to Kl. */
 	if (t->kind == TYPEPOINTER && t->size != 8) {
 		static const struct qbetype p4 = {'w', 'w', ILOADW, ISTOREW};
 		return p4;
@@ -532,7 +526,7 @@ mkinst(struct func *f, int op, int class, struct value *arg0, struct value *arg1
 	return inst;
 }
 
-/* Cproc-Linux patch: funcinstv is funcinst plus a volatile flag so the
+/* funcinstv is funcinst plus a volatile flag so the
  * emitter writes the QBE `volatile` keyword (loads/stores only). */
 static bool funcinst_startmode;
 
@@ -577,15 +571,11 @@ funcbits(struct func *f, struct type *t, struct value *v, struct bitfield b)
 	return v;
 }
 
-/*
- * __int128 support.  A 128-bit value is represented exactly like the
- * kernel's struct fallback for u128: a 16-byte, 16-byte-aligned object,
- * and an expression of that type is its address.  That reuses the
- * existing aggregate code paths for assignment, function arguments,
- * return values and asm "m" operands, and it matches the SysV ABI for
- * __int128 (two INTEGER eightbytes: passed in two registers, returned
- * in rax:rdx).  Arithmetic is lowered to 64-bit QBE operations here.
- */
+/* __int128 support.  A 128-bit value is a 16-byte, 16-byte-aligned
+ * object whose expression is its address, reusing the aggregate paths
+ * for assignment, arguments, returns and asm "m" operands.  Matches the
+ * SysV ABI (two INTEGER eightbytes, returned in rax:rdx); arithmetic is
+ * lowered to 64-bit QBE operations. */
 
 /* Allocate n bytes in the function's start block (QBE allocs live there). */
 static struct value *
@@ -780,10 +770,8 @@ selectconst64(struct func *f, struct value *cond, struct value *yes, struct valu
 		funcinst(f, IAND, 'l', no, inv));
 }
 
-/*
- * Variable shift amount: branch-free selection of the three ranges
- * (0, 1..63, >=64).  Shifts by >= 128 are undefined in C.
- */
+/* Branch-free selection of the three shift ranges (0, 1..63, >=64);
+ * shifts by >= 128 are undefined in C. */
 static struct value *
 int128shift_var(struct func *f, struct value *a, struct value *n,
                 bool left, bool sign)
@@ -868,7 +856,7 @@ convert(struct func *f, struct type *dst, struct type *src, struct value *l)
 	enum instkind op;
 	struct value *r = NULL;
 	int class;
-	/* Cproc-Linux patch: original pointer-ness, before the typeulong
+	/* original pointer-ness, before the typeulong
 	 * mapping below erases it (needed for the ILP32 extuw step). */
 	int dstptr = dst->kind == TYPEPOINTER;
 	int srcptr = src->kind == TYPEPOINTER;
@@ -1214,7 +1202,7 @@ funcstore(struct func *f, struct type *t, enum typequal tq, struct lvalue lval,
 	struct qbetype qt;
 	int bits;
 
-	/* Cproc-Linux patch: volatile stores are emitted with the QBE
+	/* volatile stores are emitted with the QBE
 	 * `volatile` keyword instead of being rejected. */
 	if (tq & QUALCONST)
 		error(&tok.loc, "cannot store to 'const' object");
@@ -1278,7 +1266,7 @@ funcload(struct func *f, struct type *t, enum typequal tq, struct lvalue lval)
 		return lval.addr;
 	}
 	qt = qbetype(t);
-	/* Cproc-Linux patch: volatile loads get the QBE `volatile` keyword.
+	/* volatile loads get the QBE `volatile` keyword.
 	 * Pointer loads on ILP32 are plain loadw (w result, matching
 	 * the w pointer-value class; see qbetype). */
 	v = funcinstv(f, qt.load, qt.base, lval.addr, NULL, (tq & QUALVOLATILE) != 0);
@@ -2318,7 +2306,7 @@ funcexpr(struct func *f, struct expr *e)
 					return iv;
 			}
 		}
-		/* cproc-linux: recognize ordinary calls to the standard
+		/* recognize ordinary calls to the standard
 		 * memory primitives; GCC folds constant-size calls to
 		 * inline stores/moves (the kernel has ~1k such calls). */
 		{
@@ -2515,7 +2503,7 @@ funcexpr(struct func *f, struct expr *e)
 				fatal("internal error; unsupported __int128 operator");
 			}
 		}
-		/* Cproc-Linux patch: pointer arithmetic on ILP32 runs in w
+		/* pointer arithmetic on ILP32 runs in w
 		 * (addw; Kl address operands are admitted as Kw by
 		 * usecheck and the i386 backend operates on the low
 		 * halves).  No extuw needed here — dereference sites
@@ -2779,13 +2767,9 @@ funcinit(struct func *func, struct decl *d, struct init *init, bool hasinit)
 			*/
 			if (init->start > 0)
 				dst.addr = funcinst(func, IADD, ptrclass, dst.addr, mkintconst(init->start));
-			/*
-			 * cproc-linux: remember a scalar object initialised with
-			 * a constant.  asm "i" operands may then use the value,
-			 * matching GCC's constant propagation into asm operands
-			 * (which the kernel depends on for WARN flag words that
-			 * GCC folds through a local __flags variable).
-			 */
+			/* Remember a scalar initialised with a constant so
+			 * asm "i" operands can use the value, as GCC does
+			 * after inlining (kernel WARN flag words). */
 			if (!hasnext && !dv && d->u.obj.storage == SDAUTO &&
 			    !d->u.obj.constinit_valid && d->type->size > 0 &&
 			    d->type->size <= 8 &&
@@ -3093,7 +3077,7 @@ emitinst(struct inst **instp, struct inst **instend)
 		ob_putc('\n');
 		return instp + 1;
 	}
-	/* Cproc-Linux patch: `loadw volatile %p` / `storew volatile %v, %p` */
+	/* `loadw volatile %p` / `storew volatile %v, %p` */
 	if (inst->vol)
 		ob_putn("volatile ", 9);
 	emitvalue(inst->arg[0]);
@@ -3166,7 +3150,7 @@ emitjump(struct jump *j)
 	}
 }
 
-/* cproc-linux: inline-only function deferral/filtering.
+/* inline-only function deferral/filtering.
  * Definitions with inline/always_inline/gnu_inline are captured separately
  * and emitted only if referenced from the rest of the translation unit
  * (transitively).  This avoids emitting unused header static inlines (which
@@ -3378,14 +3362,11 @@ classify_inline_body(struct func *f, const char *buf, size_t len)
 	if (f->hasvolatileasm)
 		return;
 	/*
-	 * A function that needs a constant argument has no usable out-of-line
-	 * body: its asm statement was skipped while the body was captured,
-	 * because the parameter-dependent immediate operands could not be
-	 * resolved there.  The captured text is therefore not a faithful
-	 * summary of the function -- most importantly, a skipped asm goto
-	 * leaves its target labels reachable by fallthrough, which would make
-	 * an "always returns 1" body look like a pure constant return and let
-	 * call sites be folded to that constant, dropping the asm entirely.
+	 * A function that needs a constant argument has no usable
+	 * out-of-line body: capture skipped its asm, and a skipped asm goto
+	 * leaves its labels reachable by fallthrough, so the captured text
+	 * can look like a pure constant return.  Emit a deferred .error
+	 * instead of letting call sites fold the asm away.
 	 */
 	if (f->decl->u.func.needsinline)
 		return;
@@ -3574,24 +3555,15 @@ reject:
 /* ------------------------------------------------------------------ */
 /* Inline assembler lowering.
  *
- * QBE has no in-function asm construct, so each function-scope asm
- * statement is lowered to a call to a generated local thunk written as
- * top-level rawasm:
- *
- *   - an 8-byte-per-operand scratch block (alloc8) lives in the caller;
- *   - inputs / memory-operand addresses are stored into the block before
- *     the call, and register outputs are loaded from it afterwards;
- *   - the thunk loads inputs into fixed registers, emits the template
- *     with %-operand substitution, stores outputs and saves/restores any
- *     callee-saved register it uses or the template clobbers.
- *
- * Because the asm becomes a real call, QBE's register allocator spills
- * live values across it (all caller-saved registers are clobbered) and
- * treats it as a memory barrier for globals and escaped slots, which
- * gives "memory" clobber semantics.  asm goto labels are rewritten to
- * thunk-local stubs that record a label index in the block; the caller
- * then branches on that index.
- */
+ * Each function-scope asm becomes a call to a generated local thunk
+ * written as top-level rawasm: an 8-byte-per-operand scratch block
+ * (alloc8) passes inputs, memory-operand addresses and register outputs,
+ * and the thunk loads inputs into fixed registers, substitutes the
+ * template, stores outputs and saves any callee-saved register it
+ * clobbers.  The call makes QBE spill live caller-saved values and treat
+ * the asm as a memory barrier for globals and escaped slots.  asm goto
+ * targets become thunk-local stubs recording a label index that the
+ * caller branches on. */
 
 enum {
 	AR_RAX, AR_RCX, AR_RDX, AR_RBX, AR_RSP, AR_RBP, AR_RSI, AR_RDI,
@@ -3706,15 +3678,11 @@ sbprintf(struct asbuf *b, const char *fmt, ...)
 /* location of the asm statement currently being lowered (see asmerr) */
 static struct location asmloc;
 
-/*
- * cproc-linux: objects whose constant initializer satisfied an asm "i"
- * operand.  The value is only valid if the object is never assigned and its
- * address is never taken anywhere in the function, which is verified at the
- * end of the function body (asmimmcheck) once the whole body has been seen.
- * A violating body gets a deferred assembler .error directive, which is only
- * emitted together with the function (so unused discarded inline bodies stay
- * silent, like an asm error).
- */
+/* Objects whose constant initializer satisfied an asm "i" operand: the
+ * value holds only if the object is never assigned and its address is
+ * never taken, checked by asmimmcheck() at the end of the body.  A
+ * violating body gets a deferred assembler .error, emitted with the
+ * function so unused inline bodies stay silent. */
 struct asmimmuse {
 	struct decl *decl;
 	struct location loc;
@@ -3948,15 +3916,11 @@ asmimm_resolve1(struct expr *e, struct asmimm *out, bool note)
 			return true;
 		}
 		if (d->kind == DECLOBJECT && d->u.obj.storage == SDAUTO) {
-			/*
-			 * A local object whose initializer is a constant and
-			 * that is never assigned or address-taken has that
-			 * value for its whole lifetime, so it can stand in for
-			 * a constant immediate.  An asm output operand writing
-			 * the object does not invalidate the value read by an
-			 * input immediate of that same asm (asm outputs are
-			 * written after all inputs are evaluated).
-			 */
+			/* A const-initialized local that is never assigned or
+			 * address-taken has that value for its lifetime, so it
+			 * can stand in for a constant immediate.  An asm output
+			 * writing it does not affect an input immediate of the
+			 * same asm: outputs are written after all inputs. */
 			if ((!d->u.obj.constinit_valid &&
 			     !(d->u.obj.constsym && *d->u.obj.constsym)) ||
 			    d->u.obj.modified ||
@@ -4289,13 +4253,9 @@ inline_expand_inner(struct func *f, struct expr *e, struct decl *d, struct value
 	return true;
 }
 
-/*
- * A function that needs inlining may call itself (directly or through a
- * wrapper) with an argument that is again a constant.  Constant propagation
- * normally terminates, but a call that keeps the same argument recurses
- * forever.  Bound the expansion depth and give a diagnostic instead of
- * overflowing the host stack.
- */
+/* A function that needs inlining may recurse through a constant argument,
+ * which does not terminate.  Bound the expansion depth and diagnose it
+ * instead of overflowing the host stack. */
 #define INLMAXDEPTH 256
 static int inldepth;
 
@@ -8807,7 +8767,7 @@ emitdataraw(struct decl *d, struct init *init)
 	for (cur = init; cur; cur = cur->next)
 		cur->expr = eval(cur->expr);
 	/*
-	 * cproc-linux: remember file-scope const scalars initialised with a
+	 * remember file-scope const scalars initialised with a
 	 * constant.  asm "i" operands must then use the value, not the
 	 * symbol address (the address would neither be an immediate the
 	 * assembler accepts nor the value GCC substitutes).  A const pointer
@@ -8848,7 +8808,7 @@ emitdataraw(struct decl *d, struct init *init)
 		printf("section \"%s\" \"%s\"\n", d->section, fl);
 	} else if (d->u.obj.storage != SDTHREAD && decl_readonly(d)) {
 		if (decl_isstring(d))
-			/* cproc-linux busybox fix: string literals in a
+			/* BusyBox fix: string literals in a
 			 * SHF_MERGE|SHF_STRINGS section lose the tail after an
 			 * embedded NUL when GNU ld merges them (breaks BusyBox
 			 * getopt32("^...\0-2") option strings).  Use plain

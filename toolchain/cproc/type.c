@@ -60,7 +60,7 @@ struct type typenullptr = {.kind = TYPENULLPTR, .size = 8, .align = 8, .prop = P
 
 struct type *typeadjvalist;
 
-/* Cproc-Linux patch: target pointer size (8 = LP64 default), set by
+/* target pointer size (8 = LP64 default), set by
  * targinit (targ.c) before parsing for ILP32 targets (i386). */
 int cproc_target_ptrsize = 8;
 

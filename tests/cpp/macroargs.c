@@ -1,5 +1,5 @@
 /* GNU ", ## __VA_ARGS__" elision only when the argument is omitted
- * (wave-3 C-7). */
+ * (C-7). */
 #define EMPTY
 #define M(x, ...) [x, ## __VA_ARGS__]
 #define N(x, ...) [x ,##__VA_ARGS__]

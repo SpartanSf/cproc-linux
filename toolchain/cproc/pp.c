@@ -54,7 +54,7 @@ static struct array macros;
 /* number of macros currently undergoing expansion */
 static size_t macrodepth;
 
-/* cproc-linux: capture preprocessed tokens of inline function bodies and
+/* capture preprocessed tokens of inline function bodies and
  * replay them at call sites. */
 static struct token *recbuf;
 static size_t recn, reccap;
@@ -707,12 +707,8 @@ again:
 	}
 	tok = *t;
 
-	/*
-	 * The _Pragma operator is evaluated during preprocessing and
-	 * produces no tokens.  Pragmas are accepted and ignored in this
-	 * dialect, so the operator and its parenthesised string operand are
-	 * consumed here.
-	 */
+	/* _Pragma produces no tokens.  Pragmas are accepted and ignored,
+	 * so consume the operator and its parenthesised string operand. */
 	if (tok.kind >= TIDENT && strcmp(tokenstr(tok.kind), "_Pragma") == 0) {
 		struct location loc = tok.loc;
 		bool rec = pp_record_pause();

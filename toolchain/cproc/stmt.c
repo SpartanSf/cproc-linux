@@ -9,7 +9,7 @@
 struct func *curfunc;
 static bool label(struct func *, struct scope *);
 
-/* cproc-linux: block-scoped GNU labels (__label__).  A declaration in a
+/* block-scoped GNU labels (__label__).  A declaration in a
  * scope allocates a fresh label block; lookups walk enclosing scopes and
  * fall back to function-scoped labels. */
 void

@@ -64,7 +64,7 @@ mkconstexpr128(struct type *t, unsigned long long lo, unsigned long long hi)
 static struct expr *mkunaryexpr(enum tokenkind, struct expr *);
 
 /*
- * cproc-linux: track automatic scalar objects that are assigned to or have
+ * track automatic scalar objects that are assigned to or have
  * their address taken.  A local whose initializer is a constant can then be
  * used for asm "i" immediate operands (see qbe.c:asmimm_resolve), as long as
  * it is never mutated.  Aliasing through a pointer is covered by marking the
@@ -503,7 +503,7 @@ mkbinaryexpr(struct location *loc, enum tokenkind op, struct expr *l, struct exp
 		t = l->type;
 		if (t->base->incomplete && t->base->kind != TYPEVOID && t->base->kind != TYPEFUNC)
 			error(loc, "pointer operand to '+' must be to complete object type");
-		/* cproc-linux: GNU void/function pointer arithmetic step is 1 */
+		/* GNU void/function pointer arithmetic step is 1 */
 		r = mkbinaryexpr(loc, TMUL, exprconvert(r, &typeulong),
 			(t->base->kind == TYPEVOID || t->base->kind == TYPEFUNC) ? mkconstexpr(&typeulong, 1) : mksizeofexpr(t->base));
 		break;
@@ -933,10 +933,10 @@ primaryexpr(struct scope *s)
 		if (strpbrk(tok.lit, base == 16 ? ".pP" : ".eE")) {
 			/* floating constant */
 #ifdef CPROC_NO_FLOAT
-			cproc_strtod(tok.lit, &end);	/* Cproc-Linux: fatal by design */
+			cproc_strtod(tok.lit, &end);	/* fatal by design */
 			end = tok.lit + strlen(tok.lit);
 #else
-			e->u.constant.f = cproc_strtod(tok.lit, &end);	/* Cproc-Linux patch: no libc strtod */
+			e->u.constant.f = cproc_strtod(tok.lit, &end);	/* no libc strtod */
 #endif
 			if (end == tok.lit)
 				error(&tok.loc, "invalid floating constant '%s'", tok.lit);
@@ -962,7 +962,7 @@ primaryexpr(struct scope *s)
 		break;
 	case TTRUE:
 	case TFALSE:
-		/* cproc-linux: if an enumerator declared true/false (Linux
+		/* if an enumerator declared true/false (Linux
 		 * stddef.h in gnu11 mode), resolve it as that identifier. */
 		d = scopegetdecl(s, tokenstr(tok.kind), 1);
 		if (d) {
@@ -1260,7 +1260,7 @@ builtinfunc(struct scope *s, enum builtinkind kind)
 		e = mkexpr(EXPRCONST, &typefloat, NULL);
 		/* TODO: use INFINITY here when we can handle musl's math.h */
 #ifdef CPROC_NO_FLOAT
-		cproc_strtod("inf", NULL);	/* Cproc-Linux: fatal by design */
+		cproc_strtod("inf", NULL);	/* fatal by design */
 #else
 		e->u.constant.f = (double)cproc_strtod("inf", NULL);
 #endif
@@ -1272,7 +1272,7 @@ builtinfunc(struct scope *s, enum builtinkind kind)
 		e = mkexpr(EXPRCONST, &typefloat, NULL);
 		/* TODO: use NAN here when we can handle musl's math.h */
 #ifdef CPROC_NO_FLOAT
-		cproc_strtod("nan", NULL);	/* Cproc-Linux: fatal by design */
+		cproc_strtod("nan", NULL);	/* fatal by design */
 #else
 		e->u.constant.f = (double)cproc_strtod("nan", NULL);
 #endif
@@ -1393,7 +1393,7 @@ mkincdecexpr(enum tokenkind op, struct expr *base, bool post)
 	if (base->qual & QUALCONST)
 		error(&tok.loc, "operand of '%s' operator is const qualified", tokenstr(op));
 	e = mkexpr(EXPRINCDEC, base->type, base);
-	e->qual = base->qual;	/* Cproc-Linux patch: propagate volatile/const to the store */
+	e->qual = base->qual;	/* propagate volatile/const to the store */
 	e->op = op;
 	e->u.incdec.post = post;
 	markobj(base, false);
@@ -1494,7 +1494,7 @@ postfixexpr(struct scope *s, struct expr *r)
 			r->lvalue = lvalue;
 			if (m->bits.before || m->bits.after) {
 				e = mkexpr(EXPRBITFIELD, r->type, r);
-				e->qual = r->qual;	/* Cproc-Linux patch: propagate volatile/const */
+				e->qual = r->qual;	/* propagate volatile/const */
 				e->lvalue = lvalue;
 				e->u.bitfield.bits = m->bits;
 			} else {
@@ -1699,7 +1699,7 @@ castexpr(struct scope *s)
 
 done:
 	if (ct && ct != &typevoid && !(e->type->prop & PROPSCALAR)) {
-		/* cproc-linux: allow GCC's redundant cast to the same
+		/* allow GCC's redundant cast to the same
 		 * struct/union type, e.g. (sockptr_t) dst where bpfptr_t
 		 * is a typedef of sockptr_t. */
 		if ((ct->kind == TYPESTRUCT || ct->kind == TYPEUNION) &&

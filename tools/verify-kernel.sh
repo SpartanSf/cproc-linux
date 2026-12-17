@@ -14,6 +14,11 @@
 #   5. builds the smoke-test initramfs and boots the kernel in QEMU,
 #   6. exits 0 only when the serial log contains CPROC_BOOT: RESULT OK.
 #
+# Set CPROC_NO_BOOT=1 to stop after the GCC-free build and compile-record
+# gates.  That mode needs no QEMU and no host C compiler (only the static
+# initramfs smoke binaries need the latter), so CI and the no-compiler
+# container demo can run the exact same verifier.
+#
 # Host gcc is used only by tools/mk-initramfs.sh to link the static
 # userspace smoke-test binaries, never during the kernel build itself.
 set -eu
@@ -30,6 +35,7 @@ RECORD=$ROOT/build/kernel-compile-results.tsv
 FORBIDDEN_DIR=$ROOT/build/no-host-gcc
 FORBIDDEN_LOG=$ROOT/build/forbidden-compiler.log
 SUMMARY=$ROOT/build/kernel-verify-summary.txt
+NO_BOOT=${CPROC_NO_BOOT:-0}
 
 fail() {
 	echo "verify-kernel: $*" >&2
@@ -37,23 +43,28 @@ fail() {
 }
 
 # Host C compiler for the static initramfs smoke binaries.  HOSTCC is the
-# canonical variable; HOST_CC is accepted as an alias.
-HOSTCC=${HOSTCC:-${HOST_CC:-gcc}}
-HOSTCC_PATH=$(command -v "$HOSTCC" 2>/dev/null || true)
-[ -n "$HOSTCC_PATH" ] ||
-	fail "missing host C compiler '$HOSTCC' (static initramfs smoke binaries)"
-static_probe=$(mktemp "${TMPDIR:-/tmp}/cproc-static-XXXXXX")
-printf '#include <stdio.h>\nint main(void){return 0;}\n' > "$static_probe"
-if ! "$HOSTCC_PATH" -static -x c -o "$static_probe.bin" "$static_probe" \
-	>/dev/null 2>&1; then
+# canonical variable; HOST_CC is accepted as an alias.  A build-only run
+# (CPROC_NO_BOOT=1) never reaches the initramfs step.
+if [ "$NO_BOOT" != 1 ]; then
+	HOSTCC=${HOSTCC:-${HOST_CC:-gcc}}
+	HOSTCC_PATH=$(command -v "$HOSTCC" 2>/dev/null || true)
+	[ -n "$HOSTCC_PATH" ] ||
+		fail "missing host C compiler '$HOSTCC' (static initramfs smoke binaries)"
+	static_probe=$(mktemp "${TMPDIR:-/tmp}/cproc-static-XXXXXX")
+	printf '#include <stdio.h>\nint main(void){return 0;}\n' > "$static_probe"
+	if ! "$HOSTCC_PATH" -static -x c -o "$static_probe.bin" "$static_probe" \
+		>/dev/null 2>&1; then
+		rm -f "$static_probe" "$static_probe.bin"
+		fail "host C compiler '$HOSTCC' cannot link -static; install a static host libc"
+	fi
 	rm -f "$static_probe" "$static_probe.bin"
-	fail "host C compiler '$HOSTCC' cannot link -static; install a static host libc"
+	export HOSTCC
 fi
-rm -f "$static_probe" "$static_probe.bin"
-export HOSTCC
 
 # --- prerequisites -------------------------------------------------------
-for tool in make tar xz sha256sum qemu-system-x86_64 patch; do
+prereqs="make tar xz sha256sum patch"
+[ "$NO_BOOT" = 1 ] || prereqs="$prereqs qemu-system-x86_64"
+for tool in $prereqs; do
 	command -v "$tool" >/dev/null 2>&1 || fail "missing required tool: $tool"
 done
 for f in tools/cc-cproc build/bin/cpp build/bin/cproc build/bin/cproc-qbe \
@@ -185,24 +196,29 @@ if [ "$cerr" -ne 0 ] || [ "$fallback" -ne 0 ] || [ "$ok" -ne "$total" ] || [ "$o
 fi
 
 # --- 4. initramfs + QEMU boot --------------------------------------------
-echo "building smoke-test initramfs..."
-if ! LINUX_SRC="$KDIR" "$ROOT/tools/mk-initramfs.sh" > "$ROOT/build/mk-initramfs.log" 2>&1; then
-	echo "initramfs build FAILED (log: build/mk-initramfs.log)" >&2
-	cat "$ROOT/build/mk-initramfs.log" >&2 || true
-	exit 1
-fi
-cat "$ROOT/build/mk-initramfs.log"
+boot_harness_rc=skipped
+if [ "$NO_BOOT" = 1 ]; then
+	echo "boot verification skipped (CPROC_NO_BOOT=1; build-only run)"
+else
+	echo "building smoke-test initramfs..."
+	if ! LINUX_SRC="$KDIR" "$ROOT/tools/mk-initramfs.sh" > "$ROOT/build/mk-initramfs.log" 2>&1; then
+		echo "initramfs build FAILED (log: build/mk-initramfs.log)" >&2
+		cat "$ROOT/build/mk-initramfs.log" >&2 || true
+		exit 1
+	fi
+	cat "$ROOT/build/mk-initramfs.log"
 
-echo "booting bzImage in QEMU..."
-set +e
-"$ROOT/tools/boot-qemu.sh" "$KDIR/arch/x86/boot/bzImage" probe 90
-boot_harness_rc=$?
-set -e
-if [ "$boot_harness_rc" -ne 0 ] ||
-   ! grep -q 'CPROC_BOOT: RESULT OK' "$ROOT/build/boot-probe.log"; then
-	echo "QEMU boot verification FAILED (harness rc=$boot_harness_rc); log tail:" >&2
-	tail -n 40 "$ROOT/build/boot-probe.log" >&2 || true
-	exit 1
+	echo "booting bzImage in QEMU..."
+	set +e
+	"$ROOT/tools/boot-qemu.sh" "$KDIR/arch/x86/boot/bzImage" probe 90
+	boot_harness_rc=$?
+	set -e
+	if [ "$boot_harness_rc" -ne 0 ] ||
+	   ! grep -q 'CPROC_BOOT: RESULT OK' "$ROOT/build/boot-probe.log"; then
+		echo "QEMU boot verification FAILED (harness rc=$boot_harness_rc); log tail:" >&2
+		tail -n 40 "$ROOT/build/boot-probe.log" >&2 || true
+		exit 1
+	fi
 fi
 
 # --- 5. summary -----------------------------------------------------------
@@ -210,7 +226,11 @@ vmlinux=$KDIR/vmlinux
 bzimage=$KDIR/arch/x86/boot/bzImage
 vmlinux_bytes=$(wc -c < "$vmlinux" | tr -d ' ')
 bzimage_bytes=$(wc -c < "$bzimage" | tr -d ' ')
-initrd_bytes=$(wc -c < "$ROOT/build/initramfs.cpio" | tr -d ' ')
+if [ "$NO_BOOT" = 1 ]; then
+	initrd_bytes="skipped"
+else
+	initrd_bytes=$(wc -c < "$ROOT/build/initramfs.cpio" | tr -d ' ')
+fi
 vmlinux_sha=$(sha256sum "$vmlinux" | awk '{print $1}')
 bzimage_sha=$(sha256sum "$bzimage" | awk '{print $1}')
 
@@ -233,13 +253,25 @@ bzimage_sha=$(sha256sum "$bzimage" | awk '{print $1}')
 	echo "forbidden host compiler invocations (gcc/cc/g++/clang): none"
 	echo "vmlinux: $vmlinux_bytes bytes sha256 $vmlinux_sha"
 	echo "bzImage: $bzimage_bytes bytes sha256 $bzimage_sha"
-	echo "initramfs: $initrd_bytes bytes"
-	echo "QEMU boot harness rc: $boot_harness_rc"
-	echo "QEMU log: $ROOT/build/boot-probe.log"
-	echo "--- QEMU log tail ---"
-	tail -n 15 "$ROOT/build/boot-probe.log"
+	if [ "$NO_BOOT" = 1 ]; then
+		echo "initramfs: skipped"
+	else
+		echo "initramfs: $initrd_bytes bytes"
+	fi
+	if [ "$NO_BOOT" = 1 ]; then
+		echo "QEMU: skipped (CPROC_NO_BOOT=1)"
+	else
+		echo "QEMU boot harness rc: $boot_harness_rc"
+		echo "QEMU log: $ROOT/build/boot-probe.log"
+		echo "--- QEMU log tail ---"
+		tail -n 15 "$ROOT/build/boot-probe.log"
+	fi
 } > "$SUMMARY"
 
-echo "CPROC_BOOT: RESULT OK (QEMU log: build/boot-probe.log)"
+if [ "$NO_BOOT" = 1 ]; then
+	echo "build-only verification OK (boot skipped; summary: $SUMMARY)"
+else
+	echo "CPROC_BOOT: RESULT OK (QEMU log: build/boot-probe.log)"
+fi
 echo "summary: $SUMMARY"
 exit 0

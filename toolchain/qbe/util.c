@@ -127,7 +127,7 @@ freeall()
 	arena.cur = arena.head;
 }
 
-/* cproc-linux: keep the objects allocated so far (parsed functions and
+/* keep the objects allocated so far (parsed functions and
  * their types/names) alive while later passes allocate and free
  * transient function data from a fresh arena. */
 void
@@ -384,7 +384,7 @@ emit(int op, int k, Ref to, Ref arg0, Ref arg1)
 void
 emiti(Ins i)
 {
-	/* Cproc-Linux patch: copy the whole Ins (including the
+	/* copy the whole Ins (including the
 	 * volatile flag) instead of rebuilding it from
 	 * fields via emit(), which would drop vol. */
 	if (curi == insb)

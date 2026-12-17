@@ -1,17 +1,12 @@
 /*
- * Value-based dead-branch elimination.
+ * Value-based dead-branch elimination.  cproc does not fold every C
+ * expression itself (e.g. `x &= 0` from IS_ENABLED() macros), so QBE must
+ * fold integer identities, stored constants loaded later, and branches
+ * whose condition becomes constant after copy/phi propagation or inlining
+ * a helper with constant arguments.
  *
- * cproc does not constant-fold every C expression while it emits code
- * (e.g. `x &= 0` for a mask built from IS_ENABLED() macros), so QBE must
- * fold the resulting constants: integer identities (x & 0, x | 0, x * 1),
- * propagation of a stored constant into later loads, and branches whose
- * condition is a constant after copy/phi propagation or after a small
- * helper was inlined with constant arguments.
- *
- * The unreachable code calls `dead_reference`, which is never defined.
- * The link in tests/self-test.sh fails if any of those calls survives, so
- * this test also proves the dead code (and the symbol reference in it) is
- * really gone.
+ * The unreachable code calls undefined `dead_reference`; the link fails
+ * if any such call survives.
  */
 extern int dead_reference(void);
 

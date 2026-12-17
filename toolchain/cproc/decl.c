@@ -229,11 +229,11 @@ tagspec(struct scope *s)
 		b.last = &t->u.structunion.members;
 		b.bits = 0;
 		b.pack = a.kind & ATTRPACKED;
-		/* cproc-linux: GNU C allows empty struct/union bodies. */
+		/* GNU C allows empty struct/union bodies. */
 		while (tok.kind != TRBRACE)
 			structdecl(s, &b);
 		next();
-		/* cproc-linux: trailing GNU attributes on a struct/union
+		/* trailing GNU attributes on a struct/union
 		 * definition (e.g. "} __packed;") affect the tag type and must
 		 * be applied before layout. */
 		while (tok.kind == T__ATTRIBUTE__)
@@ -266,7 +266,7 @@ tagspec(struct scope *s)
 		}
 		max = 0;
 		min = 0;
-		/* cproc-linux: permit C23 keyword spellings (true/false/nullptr)
+		/* permit C23 keyword spellings (true/false/nullptr)
 		 * as enumerator names, as Linux's stddef.h defines in gnu11. */
 		for (value = 0; tok.kind >= TIDENT || tok.kind == TTRUE || tok.kind == TFALSE || tok.kind == TNULLPTR; ++value) {
 			name = tokenstr(tok.kind);
@@ -363,7 +363,7 @@ tagspec(struct scope *s)
 	return t;
 }
 
-/* cproc-linux: placeholder type for GNU __auto_type declarations. */
+/* placeholder type for GNU __auto_type declarations. */
 static struct type typeauto = { .kind = TYPENONE };
 
 static void
@@ -692,7 +692,7 @@ declaratortypes(struct scope *s, struct list *result, char **name, int *align, s
 	}
 	if (name)
 		*name = NULL;
-	/* cproc-linux: attributes may appear between '*' and the identifier,
+	/* attributes may appear between '*' and the identifier,
 	 * e.g. void * __attribute__((section(".x"))) name; those attach to
 	 * the declared object in kernel macros. */
 	while (tok.kind == T__ATTRIBUTE__)
@@ -932,7 +932,7 @@ addmember(struct structbuilder *b, struct qualtype mt, char *name, int align, un
 	struct member *m;
 	size_t end;
 
-	/* cproc-linux: GNU C allows a flexible array member followed by
+	/* GNU C allows a flexible array member followed by
 	 * further members (used by struct bpf_empty_prog_array etc). */
 	if (mt.type->incomplete) {
 		if (mt.type->kind != TYPEARRAY)
@@ -990,7 +990,7 @@ addmember(struct structbuilder *b, struct qualtype mt, char *name, int align, un
 			error(&tok.loc, "bit-field '%s' with zero width must not have declarator", name);
 		if (width > mt.type->u.arith.width)
 			error(&tok.loc, "bit-field '%s' exceeds width of underlying type", name);
-		/* cproc-linux: packed struct bit-fields keep their minimal
+		/* packed struct bit-fields keep their minimal
 		 * underlying-unit layout but contribute alignment 1. */
 		align = b->pack ? 1 : mt.type->align;
 		if (t->kind == TYPESTRUCT) {
@@ -1379,7 +1379,7 @@ decl(struct scope *s, struct func *f)
 		/* 6.9p2 */
 		if (sc & SCAUTO)
 			error(&tok.loc, "external declaration must not contain 'auto'");
-		/* cproc-linux: GNU global register variables (e.g. x86
+		/* GNU global register variables (e.g. x86
 		 * current_stack_pointer asm("rsp")) are treated as pure
 		 * declarations; their asm label names a register, not a symbol. */
 		if (sc & SCREGISTER) {
@@ -1503,7 +1503,7 @@ decl(struct scope *s, struct func *f)
 				d->hidden = true;
 			if (a.kind & ATTRUSED)
 				d->used = true;
-			/* cproc-linux: QBE has no declaration for an undefined
+			/* QBE has no declaration for an undefined
 			 * extern symbol, so weak/hidden attributes on an extern
 			 * declaration (e.g. musl's weak hidden _DYNAMIC) were lost
 			 * and the assembler emitted a strong undefined reference.
@@ -1644,7 +1644,7 @@ decl(struct scope *s, struct func *f)
 						free(btoks);
 					}
 				}
-				/* cproc-linux: reject asm "i" operands that were
+				/* reject asm "i" operands that were
 				 * folded from a local that the body later mutates.
 				 * Runs while curfunc is still set so that the
 				 * diagnostic is attached to this body (and dropped
@@ -1653,7 +1653,7 @@ decl(struct scope *s, struct func *f)
 				curfunc = NULL;
 				if (d->u.func.isnoreturn)
 					funchlt(f);
-				/* cproc-linux: emit inline-only definitions conditionally
+				/* emit inline-only definitions conditionally
 				 * (as local copies) if referenced anywhere in this TU. */
 				emitfunc(f, d->linkage == LINKEXTERN);
 				s = delscope(s);

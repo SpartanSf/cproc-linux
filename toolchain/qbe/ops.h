@@ -136,17 +136,17 @@ O(copy,    T(w,l,s,d, x,x,x,x), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,1) V(0)
 /* Debug */
 O(dbgloc,  T(w,e,e,e, w,e,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,1) V(0)
 
-/* cproc-linux: no-code compiler/memory barrier (lowered from empty
+/* no-code compiler/memory barrier (lowered from empty
  * inline asm with memory/cc clobbers).  Pinned so optimization passes do
  * not reorder memory accesses across it; isel drops it. */
 O(barrier, T(x,x,x,x, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 
-/* cproc-linux: inline x86 BUG/WARN ud2 with __bug_table metadata.
+/* inline x86 BUG/WARN ud2 with __bug_table metadata.
  * arg0 is the source-file address constant (or R), arg1 packs
  * line/flags/entry-size/reachable in an integer constant. */
 O(bug, T(m,m,e,e, l,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 
-/* cproc-linux: native lowering of simple inline-asm memory operations.
+/* native lowering of simple inline-asm memory operations.
  * All are pinned/memory-barrier roots (see load.c) and are emitted by
  * amd64 isel directly; arg0 is the value/index/bit (Kl), arg1 the memory
  * address (Kl).  Width is encoded in the op name. */
@@ -193,17 +193,17 @@ O(btsq, T(l,l,e,e, m,m,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(btrq, T(l,l,e,e, m,m,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(btcq, T(l,l,e,e, m,m,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(btq, T(l,l,e,e, m,m,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
-/* cproc-linux: kernel load_unaligned_zeropad (8-byte load with EX_TYPE_ZEROPAD
+/* kernel load_unaligned_zeropad (8-byte load with EX_TYPE_ZEROPAD
  * exception table entry emitted right after the instruction) */
 O(zeroload, T(m,m,e,e, x,x,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,1) V(0)
-/* cproc-linux: inline AMD DIV0 workaround alternative (no operands in IL) */
+/* inline AMD DIV0 workaround alternative (no operands in IL) */
 O(altdiv, T(x,x,x,x, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
-/* cproc-linux: frame/return-address/stack-pointer reads (amd64) */
+/* frame/return-address/stack-pointer reads (amd64) */
 O(retaddr, T(x,x,x,x, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(frameaddr, T(x,x,x,x, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(getrsp, T(x,x,x,x, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(flagsread, T(x,x,x,x, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
-/* cproc-linux: put_user special-ABI calls */
+/* put_user special-ABI calls */
 O(putuser1, T(e,l,e,e, e,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(putuser2, T(e,l,e,e, e,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(putuser4, T(e,l,e,e, e,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
@@ -212,7 +212,7 @@ O(putusern1, T(e,l,e,e, e,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(putusern2, T(e,l,e,e, e,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(putusern4, T(e,l,e,e, e,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(putusern8, T(e,l,e,e, e,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
-/* cproc-linux: get_user special-ABI calls */
+/* get_user special-ABI calls */
 O(getuser1, T(e,l,e,e, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(getuser2, T(e,l,e,e, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(getuser4, T(e,l,e,e, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
@@ -222,25 +222,25 @@ O(getusern2, T(e,l,e,e, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(getusern4, T(e,l,e,e, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(getusern8, T(e,l,e,e, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(getuserval, T(e,l,e,e, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
-/* cproc-linux: array_index_mask_nospec mask = -(index < size) via cmp/sbb */
-/* cproc-linux: generic native x86 unary/void/alternative ops; arg0 is a
+/* array_index_mask_nospec mask = -(index < size) via cmp/sbb */
+/* generic native x86 unary/void/alternative ops; arg0 is a
  * selector from x86asm.h packed in an integer constant. */
 O(unop, T(l,l,e,e, l,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(vop1, T(l,l,e,e, l,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(alt0, T(l,l,e,e, l,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
-/* cproc-linux: port I/O (result in RAX/AL/AX/EAX; in uses arg0 port/DX) */
+/* port I/O (result in RAX/AL/AX/EAX; in uses arg0 port/DX) */
 O(portinb, T(l,l,e,e, x,x,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(portinw, T(l,l,e,e, x,x,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(portinl, T(l,l,e,e, x,x,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(portoutb, T(l,l,e,e, l,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(portoutw, T(l,l,e,e, l,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(portoutl, T(l,l,e,e, l,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
-/* cproc-linux: rdmsr/wrmsr split into adjacent result/side-channel ops */
+/* rdmsr/wrmsr split into adjacent result/side-channel ops */
 O(rdmsr, T(l,l,e,e, x,x,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(rdmsrhi, T(l,l,e,e, x,x,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(wrmsrlo, T(l,l,e,e, l,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(wrmsrhi, T(l,l,e,e, x,x,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
-/* cproc-linux: cpuid/rdtsc/xgetbv side-channel lowering */
+/* cpuid/rdtsc/xgetbv side-channel lowering */
 O(cpuid, T(l,l,e,e, l,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(cpuidb, T(l,l,e,e, x,x,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(cpuidc, T(l,l,e,e, x,x,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
@@ -286,7 +286,7 @@ O(nospecmask, T(e,l,e,e, e,l,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 
 /* Miscellaneous and Architecture-Specific Operations */
 O(nop,     T(x,x,x,x, x,x,x,x), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,1) V(0)
-/* cproc-linux: internal no-code fixed-register def/use markers */
+/* internal no-code fixed-register def/use markers */
 O(defreg,  T(m,m,e,e, x,x,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(usereg,  T(m,m,e,e, x,x,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(rawdmsr, T(x,x,x,x, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
@@ -312,7 +312,7 @@ O(rawrepstosq, T(x,x,x,x, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(rawusermovs, T(x,x,x,x, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(rawuserstos, T(x,x,x,x, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
 O(rawwrmsr, T(x,x,x,x, x,x,x,x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,0) V(0)
-/* cproc-linux: idempotent 32->64 zero-extension (source known 32-bit-clean) */
+/* idempotent 32->64 zero-extension (source known 32-bit-clean) */
 O(uwcopy,  T(w,w,e,e, x,x,e,e), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,0) V(0)
 O(addr,    T(m,m,e,e, x,x,e,e), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,1) V(0)
 O(blit0,   T(m,e,e,e, m,e,e,e), F(0,0,0,0,0,0,0,0,0,1)) X(0,1,0) V(0)
@@ -390,7 +390,7 @@ O(xselfne,  T(e,e,s,d, e,e,s,d), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,0) V(0)
 O(xselfo,   T(e,e,s,d, e,e,s,d), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,0) V(0)
 O(xselfuo,  T(e,e,s,d, e,e,s,d), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,0) V(0)
 
-/* cproc-linux: rotate by immediate (generated by amd64 isel fold) */
+/* rotate by immediate (generated by amd64 isel fold) */
 O(rol,     T(w,l,e,e, w,w,e,e), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,0) V(0)
 O(ror,     T(w,l,e,e, w,w,e,e), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,0) V(0)
 

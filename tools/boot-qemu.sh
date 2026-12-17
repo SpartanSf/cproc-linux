@@ -3,6 +3,10 @@
 #
 #   tools/boot-qemu.sh <bzImage> <tag> [timeout-seconds]
 #
+# INITRAMFS overrides the initramfs path (default build/initramfs.cpio);
+# tools/container/run.sh uses it to boot a container-built kernel with the
+# container-built smoke initramfs.
+#
 # Writes build/boot-<tag>.log and build/boot-<tag>.rc.
 # Exit status: 0 when the serial log shows CPROC_BOOT: RESULT OK, 1 when the
 # kernel ran but userspace checks failed or the boot did not complete, and 2
@@ -13,7 +17,7 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 kernel=${1:?usage: boot-qemu.sh <bzImage> <tag> [timeout]}
 tag=${2:?usage: boot-qemu.sh <bzImage> <tag> [timeout]}
 timeout_s=${3:-90}
-initrd=$root/build/initramfs.cpio
+initrd=${INITRAMFS:-$root/build/initramfs.cpio}
 log=$root/build/boot-$tag.log
 rcfile=$root/build/boot-$tag.rc
 

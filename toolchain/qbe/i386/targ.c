@@ -1,6 +1,6 @@
 #include "all.h"
 
-/* Cproc-Linux patch: i386 target description. */
+/* i386 target description. */
 
 I386Op i386_op[NOp] = {
 #define O(op, t, x) [O##op] =

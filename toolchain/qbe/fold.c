@@ -243,14 +243,10 @@ opfold(int op, int cls, Con *cl, Con *cr, Fn *fn)
 	return r;
 }
 
-/* cproc-linux: integer identities with one constant operand.
- *
- * These are the reductions a C compiler normally performs on values that
- * are provably constant after inlining and propagation, e.g. `x &= 0`
- * where the mask is built from IS_ENABLED(), or `x | 0` / `x & -1` from
- * macro expansions.  Reducing them to a constant or to a copy of the
- * other operand exposes the constant to the branch folder, which then
- * makes the guarded code unreachable. */
+/* Integer identities with one constant operand (x & 0, x | 0, x & -1,
+ * ...).  cproc leaves these to QBE when the constant comes from
+ * IS_ENABLED() or a macro; reducing them exposes the constant to the
+ * branch folder and makes guarded code unreachable. */
 static Ref
 idref(Fn *fn, Ins *i)
 {
@@ -331,7 +327,7 @@ foldref(Fn *fn, Ins *i)
 	Ref rr;
 	Con *cl, *cr;
 
-	/* Cproc-Linux patch: never fold a volatile access */
+	/* never fold a volatile access */
 	if (i->vol)
 		return R;
 	if (rtype(i->to) != RTmp)

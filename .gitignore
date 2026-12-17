@@ -1,5 +1,6 @@
 # Generated build, test, and boot-log outputs
 /build/
+/dist/
 /logs/
 /tools/cc-cproc
 

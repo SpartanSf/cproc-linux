@@ -1,54 +1,29 @@
 #include "all.h"
 
-/* Cproc-Linux patch: i386 cdecl ABI lowering.
+/* i386 cdecl ABI lowering (matches GCC i386).
  *
- * Calling convention (matches the Cproc-Linux pcc i386 userland
- * convention: every argument occupies a stack slot, the
- * caller pushes/cleans, the callee returns in registers):
+ * Without -mregparm=3 all arguments go on the stack, left to right at
+ * increasing addresses; the caller allocates and releases the outgoing
+ * area.  With -mregparm=3 integer-class arguments use %eax, %edx, %ecx
+ * in 4-byte words (w/pointers one, l/Kd two, small aggregates
+ * ceil(size/4)); an argument that does not fit and all later integer
+ * arguments go on the stack, and variadic calls disable regparm.  Float
+ * arguments always use the stack.
  *
- *   - Without -mregparm=3, ALL arguments are passed on the
- *     stack, left to right at increasing addresses: arg0 at
- *     %esp+0 at the call, arg1 right above it, and so on.
- *     The caller allocates the outgoing area (sub %esp, N),
- *     stores the arguments, calls, then releases it
- *     (add %esp, N) -- cdecl.
- *   - Under -mregparm=3 (matching GCC i386), integer-class
- *     arguments are allocated to %eax, %edx, %ecx in 4-byte
- *     word units: w/pointers take one word, l/Kd integers two,
- *     and small aggregates ceil(size/4) words in memory order.
- *     An argument that does not fit, and all later integer
- *     arguments, go on the stack.  Floating-point arguments
- *     always go on the stack and do not consume integer regs.
- *     Variadic calls/callees disable regparm (all stack).
- *   - Slot sizes: w/s (and sub-word, after elimsb) = 4 bytes,
- *     l/d = 8 bytes (low half at the lower address).  Float
- *     values travel as integer bit patterns in these slots;
- *     d returns in %eax:%edx exactly like l, s in %eax.
- *   - Aggregates (Lc): i386 SysV.  Arguments travel by
- *     value on the stack, occupying ceil(size/4) 4-byte
- *     units (the caller copies size bytes into the
- *     outgoing area; padding bytes are uninitialised), or in
- *     regparm words as above.  Without regparm every aggregate
- *     return goes through a hidden result pointer passed as
- *     the FIRST stack argument (one 4-byte unit, pointer stored
- *     as a word); the callee copies size bytes there, returns
- *     the same pointer in %eax, and pops the hidden unit with
- *     `ret $4' (emit.c).  Under -mregparm=3 the hidden pointer
- *     arrives in %eax and is not popped by the callee.
- *     Matches GCC i386 in both directions.
- *   - Results: w in %eax, l in %eax (low) : %edx (high).
- *     The l copies use the Ocopy-to-%eax/%edx convention
- *     documented in isel.c (isel expands each to one half).
- *   - Variadic calls work (all stack anyway).  For callees,
- *     vastart stores a pointer to the first unnamed stack
- *     argument into *ap; vaarg loads from it and advances
- *     by the argument size (4 for w, 8 for l).  This is
- *     QBE-internal: the va_list object is just a pointer.
+ * Slots: w/s 4 bytes, l/d 8 bytes (low half first); float values travel
+ * as integer bit patterns; w returns in %eax, l in %eax:%edx.  l copies
+ * use the one-copy-per-half %eax/%edx convention from isel.c.
  *
- * Stack argument slots are addressed with negative SLOT
- * indices (SLOT(-1) = first argument, at 8(%ebp) once the
- * frame pointer is set up; see slot() in emit.c).
- */
+ * Aggregates travel by value in ceil(size/4) words.  An aggregate result
+ * uses a hidden first stack pointer, returned in %eax and popped with
+ * `ret $4' (emit.c); under regparm it arrives in %eax and is not popped.
+ *
+ * Variadic callees store a pointer to the first unnamed stack argument
+ * into *ap; vaarg loads and advances by 4 (w) or 8 (l).  The va_list
+ * object is just a pointer.
+ *
+ * Stack argument slots use negative SLOT indices (SLOT(-1) = first
+ * argument at 8(%ebp); see slot() in emit.c). */
 
 typedef struct RAlloc RAlloc;
 

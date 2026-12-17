@@ -279,7 +279,7 @@ move(int r, Ref to, RMap *m)
 	int n, t, r1;
 
 	r1 = req(to, R) ? -1 : rfree(m, to.val);
-	(void)r1; /* Cproc-Linux: used only by assert when enabled */
+	(void)r1; /* used only by assert when enabled */
 	if (bshas(m->b, r)) {
 		/* r is used and not by to */
 		assert(r1 != r);
@@ -367,7 +367,7 @@ insert(Ref *r, Ref **rs, int p)
 	}
 }
 
-/* cproc-linux: x86 two-address arithmetic ops benefit from assigning the
+/* x86 two-address arithmetic ops benefit from assigning the
  * result register the same as a dying source operand (avoiding the
  * mov emitted by emitf's 2-address conversion). */
 static int
@@ -446,7 +446,7 @@ doblk(Blk *b, RMap *cur)
 					break;
 				rf = rfree(cur, r);
 				if (rf == -1 && i->vol) {
-					/* Cproc-Linux patch: a volatile
+					/* a volatile
 					 * load is a side-effecting
 					 * root -- give its (possibly
 					 * unused) result a register

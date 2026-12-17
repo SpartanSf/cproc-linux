@@ -15,6 +15,10 @@
 # binaries.  During kernel configuration and kernel/host-tool builds the
 # fake gcc/cc/g++/clang wrappers in build/linux74-work/fakebin plus
 # CPROC_GCC=/bin/false verify that no host compiler is invoked.
+#
+# Set CPROC_NO_BOOT=1 to stop after the GCC-free build, compile-record, and
+# warning gates.  That mode needs no QEMU and no host C compiler, so CI and
+# the no-compiler container demo can run this verifier without a boot test.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -29,11 +33,12 @@ BOOTLOG=$ROOT/build/boot-7.4-rc7.log
 BOOTRC=$ROOT/build/boot-7.4-rc7.rc
 INITRD=$WORK/initramfs/initramfs.cpio
 SUMMARY=$WORK/verify-kernel-7.4-summary.txt
-JOBS=$(nproc 2>/dev/null || echo 1)
+JOBS=${JOBS:-$(nproc 2>/dev/null || echo 1)}
+NO_BOOT=${CPROC_NO_BOOT:-0}
 # The static host libc is only needed for the initramfs smoke binaries.
 # HOSTCC is the canonical variable; HOST_CC is accepted for compatibility.
 HOSTCC=${HOSTCC:-${HOST_CC:-gcc}}
-HOSTCC_PATH=$(command -v "$HOSTCC" 2>/dev/null || true)
+HOSTCC_PATH=
 CPROC_AS="$ROOT/build/binutils/bin/as"
 
 fail() {
@@ -41,17 +46,22 @@ fail() {
 	exit 1
 }
 
-[ -n "$HOSTCC_PATH" ] ||
-	fail "missing host C compiler '$HOSTCC' (static initramfs smoke binaries)"
-static_probe=$(mktemp "${TMPDIR:-/tmp}/cproc-static-XXXXXX")
-printf '#include <stdio.h>\nint main(void){return 0;}\n' > "$static_probe"
-if ! "$HOSTCC_PATH" -static -x c -o "$static_probe.bin" "$static_probe" \
-	>/dev/null 2>&1; then
+if [ "$NO_BOOT" != 1 ]; then
+	HOSTCC_PATH=$(command -v "$HOSTCC" 2>/dev/null || true)
+	[ -n "$HOSTCC_PATH" ] ||
+		fail "missing host C compiler '$HOSTCC' (static initramfs smoke binaries)"
+	static_probe=$(mktemp "${TMPDIR:-/tmp}/cproc-static-XXXXXX")
+	printf '#include <stdio.h>\nint main(void){return 0;}\n' > "$static_probe"
+	if ! "$HOSTCC_PATH" -static -x c -o "$static_probe.bin" "$static_probe" \
+		>/dev/null 2>&1; then
+		rm -f "$static_probe" "$static_probe.bin"
+		fail "host C compiler '$HOSTCC' cannot link -static; install a static host libc"
+	fi
 	rm -f "$static_probe" "$static_probe.bin"
-	fail "host C compiler '$HOSTCC' cannot link -static; install a static host libc"
 fi
-rm -f "$static_probe" "$static_probe.bin"
-for tool in make tar gzip sha256sum patch qemu-system-x86_64 timeout; do
+prereqs="make tar gzip sha256sum patch"
+[ "$NO_BOOT" = 1 ] || prereqs="$prereqs qemu-system-x86_64 timeout"
+for tool in $prereqs; do
 	command -v "$tool" >/dev/null 2>&1 || fail "missing required tool: $tool"
 done
 for f in tools/cc-cproc build/bin/cpp build/bin/cproc build/bin/cproc-qbe \
@@ -247,19 +257,25 @@ if grep -q 'falling back to gcc' "$BUILDLOG"; then
 fi
 
 # --- 4. private smoke-test initramfs -------------------------------------
-# Restore the host PATH (without the private as/ld or fake compiler wrappers)
-# for the static host-cc userspace smoke-test binaries, and point HOSTCC back
-# at the real host compiler for mk-initramfs/SIMD helpers.
-export PATH="$ORIG_PATH"
-export HOSTCC="$HOSTCC_PATH"
-unset CPROC_FALLBACK CPROC_RECORD CPROC_GCC || true
-mkdir -p "$WORK/initramfs"
-"$HOSTCC_PATH" -static -O2 -no-pie -o "$WORK/initramfs/init" "$ROOT/tools/boot/init.c"
-"$HOSTCC_PATH" -static -O2 -no-pie -o "$WORK/initramfs/hello" "$ROOT/tools/boot/hello.c"
-GEN_INIT_CPIO_SRC="$KDIR/scripts/gen_init_cpio.c"
-[ -f "$GEN_INIT_CPIO_SRC" ] || GEN_INIT_CPIO_SRC="$KDIR/usr/gen_init_cpio.c"
-"$HOSTCC_PATH" -O2 -o "$WORK/initramfs/gen_init_cpio" "$GEN_INIT_CPIO_SRC"
-cat > "$WORK/initramfs/spec" <<EOF
+qrc=skipped
+boot_ok=skipped
+if [ "$NO_BOOT" = 1 ]; then
+	echo "boot verification skipped (CPROC_NO_BOOT=1; build-only run)"
+else
+	# Restore the host PATH (without the private as/ld or fake compiler
+	# wrappers) for the static host-cc userspace smoke-test binaries, and
+	# point HOSTCC back at the real host compiler for mk-initramfs/SIMD
+	# helpers.
+	export PATH="$ORIG_PATH"
+	export HOSTCC="$HOSTCC_PATH"
+	unset CPROC_FALLBACK CPROC_RECORD CPROC_GCC || true
+	mkdir -p "$WORK/initramfs"
+	"$HOSTCC_PATH" -static -O2 -no-pie -o "$WORK/initramfs/init" "$ROOT/tools/boot/init.c"
+	"$HOSTCC_PATH" -static -O2 -no-pie -o "$WORK/initramfs/hello" "$ROOT/tools/boot/hello.c"
+	GEN_INIT_CPIO_SRC="$KDIR/scripts/gen_init_cpio.c"
+	[ -f "$GEN_INIT_CPIO_SRC" ] || GEN_INIT_CPIO_SRC="$KDIR/usr/gen_init_cpio.c"
+	"$HOSTCC_PATH" -O2 -o "$WORK/initramfs/gen_init_cpio" "$GEN_INIT_CPIO_SRC"
+	cat > "$WORK/initramfs/spec" <<EOF
 dir /dev 755 0 0
 nod /dev/console 600 0 0 c 5 1
 nod /dev/ttyS0 600 0 0 c 4 64
@@ -272,30 +288,35 @@ dir /bin 755 0 0
 file /init $WORK/initramfs/init 755 0 0
 file /bin/hello $WORK/initramfs/hello 755 0 0
 EOF
-"$WORK/initramfs/gen_init_cpio" "$WORK/initramfs/spec" > "$INITRD"
+	"$WORK/initramfs/gen_init_cpio" "$WORK/initramfs/spec" > "$INITRD"
 
-# --- 5. QEMU boot smoke test ---------------------------------------------
-rm -f "$BOOTLOG" "$BOOTRC"
-set -- -machine pc -m 512M -smp 1 -no-reboot
-if [ -n "${QEMU_CPU:-}" ]; then
-	set -- "$@" -cpu "$QEMU_CPU"
+	# --- 5. QEMU boot smoke test -------------------------------------
+	rm -f "$BOOTLOG" "$BOOTRC"
+	set -- -machine pc -m 512M -smp 1 -no-reboot
+	if [ -n "${QEMU_CPU:-}" ]; then
+		set -- "$@" -cpu "$QEMU_CPU"
+	fi
+	set -- "$@" \
+		-kernel "$KDIR/arch/x86/boot/bzImage" -initrd "$INITRD" \
+		-append "console=ttyS0 earlyprintk=serial panic=-1 loglevel=7" \
+		-display none -serial file:"$BOOTLOG" -monitor none \
+		-device isa-debug-exit,iobase=0xf4,iosize=0x04
+	set +e
+	timeout -k 5 90 qemu-system-x86_64 "$@"
+	qrc=$?
+	set -e
+	boot_ok=0
+	if grep -q 'CPROC_BOOT: RESULT OK' "$BOOTLOG"; then boot_ok=1; fi
+	if [ "$boot_ok" = 1 ]; then echo 0 > "$BOOTRC"; else echo 1 > "$BOOTRC"; fi
 fi
-set -- "$@" \
-	-kernel "$KDIR/arch/x86/boot/bzImage" -initrd "$INITRD" \
-	-append "console=ttyS0 earlyprintk=serial panic=-1 loglevel=7" \
-	-display none -serial file:"$BOOTLOG" -monitor none \
-	-device isa-debug-exit,iobase=0xf4,iosize=0x04
-set +e
-timeout -k 5 90 qemu-system-x86_64 "$@"
-qrc=$?
-set -e
-boot_ok=0
-if grep -q 'CPROC_BOOT: RESULT OK' "$BOOTLOG"; then boot_ok=1; fi
-if [ "$boot_ok" = 1 ]; then echo 0 > "$BOOTRC"; else echo 1 > "$BOOTRC"; fi
 
 # --- 5b. optional kernel SIMD assembly digest check ----------------------
-simd_status="not-run (set CPROC_SIMD_CHECK=1)"
-if [ "${CPROC_SIMD_CHECK:-0}" = 1 ]; then
+if [ "$NO_BOOT" = 1 ]; then
+	simd_status="not-run (CPROC_NO_BOOT=1)"
+else
+	simd_status="not-run (set CPROC_SIMD_CHECK=1)"
+fi
+if [ "$NO_BOOT" != 1 ] && [ "${CPROC_SIMD_CHECK:-0}" = 1 ]; then
 	set +e
 	"$ROOT/tests/asm_kernel_simd.sh" > "$WORK/asm-kernel-simd.log" 2>&1
 	simd_rc=$?
@@ -322,7 +343,11 @@ modpost_warn=$(grep -c 'WARNING: modpost:' "$BUILDLOG" 2>/dev/null || true)
 warning_total=$(grep -ci 'warning:' "$BUILDLOG" 2>/dev/null || true)
 bz_bytes=$(wc -c < "$KDIR/arch/x86/boot/bzImage" | tr -d ' ')
 vmlinux_bytes=$(wc -c < "$KDIR/vmlinux" | tr -d ' ')
-kernel_line=$(grep -a -m1 'Linux version' "$BOOTLOG" 2>/dev/null || true)
+if [ "$NO_BOOT" = 1 ]; then
+	kernel_line="(boot skipped: CPROC_NO_BOOT=1)"
+else
+	kernel_line=$(grep -a -m1 'Linux version' "$BOOTLOG" 2>/dev/null || true)
+fi
 kp_files=$(grep -c '^--- a/' "$WORK/patches/kernel-7.4-cproc.patch" || true)
 tp_files="0 (folded into shared toolchain/)"
 
@@ -337,19 +362,31 @@ tp_files="0 (folded into shared toolchain/)"
 	echo "warnings: total-warning-lines=$warning_total objtool=$objtool_warn modpost=$modpost_warn"
 	echo "patches: kernel files=$kp_files toolchain files=$tp_files"
 	echo "sizes: bzImage=$bz_bytes bytes vmlinux=$vmlinux_bytes bytes"
-	echo "QEMU: rc=$qrc boot_ok=$boot_ok cpu=${QEMU_CPU:-default} log=$BOOTLOG"
+	if [ "$NO_BOOT" = 1 ]; then
+		echo "QEMU: skipped (CPROC_NO_BOOT=1)"
+	else
+		echo "QEMU: rc=$qrc boot_ok=$boot_ok cpu=${QEMU_CPU:-default} log=$BOOTLOG"
+	fi
 	echo "SIMD asm check: $simd_status"
 	echo "kernel: $kernel_line"
 	echo "kernel boot markers:"
-	grep -a 'CPROC_BOOT:' "$BOOTLOG" || true
+	if [ "$NO_BOOT" = 1 ]; then
+		echo "(skipped)"
+	else
+		grep -a 'CPROC_BOOT:' "$BOOTLOG" || true
+	fi
 } | tee "$SUMMARY"
 
 case "$simd_status" in
 FAILED*) exit 1 ;;
 esac
-if [ "$boot_ok" != 1 ]; then
+if [ "$NO_BOOT" != 1 ] && [ "$boot_ok" != 1 ]; then
 	echo "verify-kernel-7.4: boot smoke test did not reach CPROC_BOOT: RESULT OK" >&2
 	tail -40 "$BOOTLOG" >&2 || true
 	exit 1
 fi
-echo "verify-kernel-7.4: OK"
+if [ "$NO_BOOT" = 1 ]; then
+	echo "verify-kernel-7.4: build-only verification OK (boot skipped)"
+else
+	echo "verify-kernel-7.4: OK"
+fi

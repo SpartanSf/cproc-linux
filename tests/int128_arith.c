@@ -1,12 +1,9 @@
 /*
- * __int128 in ordinary integer contexts.
- *
- * __int128 is not a PROPINT type (it is a 16-byte aggregate), so every
- * integer context that accepts it has to say so explicitly: pointer
- * arithmetic and subscripts, shift counts, null pointer constants,
- * __builtin_choose_expr, constant multiplication (which must use the low
- * 32x32 product for the middle word), and _Bool conversion (which must look
- * at both words).  Exits non-zero on any mismatch.
+ * __int128 in ordinary integer contexts.  It is a 16-byte aggregate, not
+ * PROPINT, so each context accepts it explicitly: pointer arithmetic and
+ * subscripts, shift counts, null pointer constants, __builtin_choose_expr,
+ * constant multiplication (low 32x32 product for the middle word) and
+ * _Bool conversion (both words).  Exits non-zero on mismatch.
  */
 extern int printf(const char *, ...);
 

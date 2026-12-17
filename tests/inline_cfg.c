@@ -1,6 +1,6 @@
-/* Regression tests for the cproc-linux inliner/codegen additions:
- * CFG cloning (branches, phis, multiple returns), rotate folding,
- * large constant addresses, and GNU used attribute retention. */
+/* Inliner/codegen regression tests: CFG cloning (branches, phis, multiple
+ * returns), rotate folding, large constant addresses, and GNU used
+ * attribute retention. */
 
 static inline unsigned ror32(unsigned x, unsigned s)
 {

@@ -1,4 +1,4 @@
-/* Shared selectors for cproc-linux native inline-asm lowering ops
+/* Shared selectors for the native inline-asm lowering ops
  * (unop/vop1/alt0).  Included by both the cproc front-end and the QBE
  * amd64 emitter so the integer encodings cannot drift. */
 #ifndef X86ASM_H

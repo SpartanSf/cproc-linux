@@ -1,5 +1,5 @@
 /* #line, linemarkers, spliced lines and multi-line macro arguments
- * (wave-3 C-3). */
+ * (C-3). */
 #define F(x) x
 #define L __LINE__
 

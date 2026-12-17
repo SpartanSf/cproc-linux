@@ -1,4 +1,4 @@
-/* #if character escapes and usual arithmetic conversions (wave-3 C-1). */
+/* #if character escapes and usual arithmetic conversions (C-1). */
 #if '\n' == 10 && '\101' == 'A' && '\x41' == 65 && '\377' == -1 && '\xff' == -1
 arith_escapes
 #else

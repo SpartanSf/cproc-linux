@@ -154,6 +154,21 @@ unpatched and boot with the GCC-free system.
   `TMPDIR`/version handling in `cc-cproc`, PGO status reporting, license
   status documentation, and refreshed release documentation.
 
+### Release engineering
+
+- `ci/check.sh` plus GitHub Actions and Codeberg/Forgejo workflow examples
+  run the toolchain build, self-tests, cproc golden suite, QBE suite, and
+  the pinned-download kernel verifiers on a fresh checkout; a fast QEMU-free
+  job and a scheduled 7.4-rc7 build/boot job are included.
+- `tools/container/` builds 6.12.122 and 7.4-rc7 inside a Debian image with
+  no compiler executables and boots the results on the host; kernel
+  tarballs stay out of the image and are SHA-256-checked through the
+  verifiers.
+- `tools/make-release.sh` emits a versioned source tarball, SHA-256 file,
+  and manifest, and refuses dirty trees unless `--allow-dirty` is given.
+- `CPROC_NO_BOOT=1` on both verifiers supports build-only CI/container
+  runs without QEMU or a host C compiler.
+
 ### Final verification
 
 - Self-tests: **205 passed, 0 failed**.

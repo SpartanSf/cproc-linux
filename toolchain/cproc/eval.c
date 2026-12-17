@@ -8,14 +8,10 @@ enum {
 	S = 2<<8
 };
 
-/* Integer bit-pattern decode of a double constant, via the union
- * member .u (no floating-point operation is emitted). These helpers
- * take the raw bits and are live in both host and CPROC_NO_FLOAT
- * builds. NaN decode choice (no contract: the original cast was
- * undefined behaviour, and NaN constants cannot arise under
- * CPROC_NO_FLOAT): mirror x86 -- signed result is the LLONG_MIN
- * bit pattern, unsigned result is 1ull<<63. Inf likewise uses that
- * pattern here, but callers error out on Inf before converting. */
+/* Integer bit-pattern decode of a double constant via union .u (no
+ * floating-point operation emitted).  Live in host and CPROC_NO_FLOAT
+ * builds.  NaN mirrors x86: signed result is the LLONG_MIN bit pattern,
+ * unsigned 1ull<<63; callers reject Inf before converting. */
 static unsigned long long
 f64magnitude(unsigned long long bits)
 {
@@ -645,13 +641,9 @@ eval(struct expr *expr)
 			}
 			return expr;
 		}
-		/*
-		 * __builtin_strlen("literal") folds to the length up to the
-		 * first NUL.  Besides being an obvious optimisation this is
-		 * needed for static assertions on string literals such as the
-		 * kernel's MODULE_INFO embedded-NUL check, which GCC also
-		 * folds.
-		 */
+		/* __builtin_strlen("literal") folds to the length up to the
+		 * first NUL.  The kernel's MODULE_INFO embedded-NUL static
+		 * assertion relies on this, as it does with GCC. */
 		if (expr->u.builtin.kind == BUILTINSTRLEN) {
 			struct expr *a = expr->u.builtin.arg[0];
 			struct stringlit *sa = NULL;

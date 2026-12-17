@@ -1,0 +1,13 @@
+# Build context for tools/container/Dockerfile.
+.git
+build
+dist
+logs
+*.tar
+*.tar.gz
+*.tar.xz
+*.cpio
+*.o
+*.d
+*.cmd
+__pycache__

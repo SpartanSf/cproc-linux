@@ -1,7 +1,10 @@
 # I built a Linux system without GCC or Clang
 
-*Draft announcement for the 0.3.6 release. Numbers are from the committed
-verification scripts on a 16-core x86_64 host, December 2026.*
+*Announcement for the 0.3.6 release. Numbers are from the committed
+verification scripts on a 16-core x86_64 host, December 2026. The same
+verifiers are wired into the CI workflows for a fresh checkout, and the
+no-compiler container demo builds both kernels without a compiler in the
+image; see [`DEMO.md`](../DEMO.md).*
 
 Cproc-Linux 0.3.6 boots a complete Linux system from **unmodified kernel
 sources** whose kernel, C library, shell, and core utilities were all
@@ -55,7 +58,8 @@ Linux 7.4-rc7:
 - 0 kernel source patches;
 - `bzImage` 1,549,312 bytes; `vmlinux` 10,991,656 bytes;
 - build time roughly 40–80 seconds on 16 cores (host-load dependent);
-- 1,753 non-fatal `objtool` warnings and 13 modpost warnings.
+- 1,753 non-fatal `objtool` warnings, 13 modpost warnings, and
+  0 compiler warnings.
 
 Linux 6.12.122 LTS:
 
@@ -102,7 +106,9 @@ in musl mode, `_Complex` is unsupported, and aggregate `va_arg` is limited.
 Static userland links use host GNU `ld`, TLS-using user objects currently
 need host `as`, and SMP, kernel modules, and non-x86_64 targets are not
 validated. The test suites are at 205 self-tests, 213 cproc golden cases,
-and 7 musl userland tests.
+93 QBE `.ssa` cases (amd64), and 7 musl userland tests. Both verified
+kernels — 6.12.122 LTS and 7.4-rc7 — build from unmodified tarballs and
+boot to `CPROC_BOOT: RESULT OK`.
 
 ## Why bother?
 
@@ -122,16 +128,13 @@ Three reasons.
 
 ## What's next
 
-- Keep Linux 6.12.122 and 7.4-rc7 at zero kernel source patches as the
-  toolchain evolves, and re-run the verifiers in CI on every compiler
-  change.
 - Reduce the `objtool` warning count toward a warning-clean build.
 - Replace host GNU `ld` in the static userland link with the project's
   linker, and add TLS relocation support to the replacement `as`.
-- Keep release downloads SHA-256 pinned.
 - Broaden the `tests/musl` suite (more libc surfaces and hosted programs)
   so the userland claim grows with the compiler.
 - Make the toolchain bootstrap smaller and more auditable.
+- Keep the CI green, including the scheduled 7.4-rc7 build/boot job.
 
 If you want to try it, the repository has one-command verifiers for every
 claim above. If you find a kernel or userland file that cproc cannot

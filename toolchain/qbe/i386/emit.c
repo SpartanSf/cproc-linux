@@ -1,27 +1,19 @@
 #include "all.h"
 
-/* Cproc-Linux patch: i386 (AT&T syntax, GNU as) emitter.
+/* i386 (AT&T syntax, GNU as) emitter.
  *
  * Frame layout (always a frame pointer, %ebp):
+ *   %ebp+8+4k  incoming stack arguments (SLOT(-1-k))
+ *   %ebp+4     return address;  %ebp+0 saved %ebp
+ *   %ebp-4*fn->slot .. %ebp-4  locals and spill slots
+ *              (SLOT(s>=0) at -4*(fn->slot-s))
+ *   below      saved callee-save registers (%ebx/%esi/%edi, if used)
+ *   %esp       padding / outgoing argument area
  *
- *   %ebp+8+4k ..   incoming stack arguments (SLOT(-1-k))
- *   %ebp+4         return address
- *   %ebp+0         saved %ebp
- *   %ebp-4*fn->slot .. %ebp-4   locals and spill slots
- *                  (SLOT(s>=0) at -4*(fn->slot-s))
- *   below that     saved callee-save registers
- *                  (%ebx, %esi, %edi, only those used)
- *   %esp           padding / outgoing argument area
- *
- * l (64-bit) values do not reach this file: isel.c expands
- * every Kl operation into w operations (see isel.c), so
- * the only widths emitted here are 4 bytes (and sub-word
- * moves for load/store/ext of bytes and shorts).
- *
- * Cproc-Linux patch: volatile is optimizer-level only.
- * Volatile loads/stores emit the plain mov instructions
- * below, exactly like non-volatile ones.
- */
+ * l values never reach this file: isel.c expands every Kl operation
+ * into w operations, so only 4-byte and sub-word moves are emitted.
+ * Volatile accesses emit the same mov instructions as non-volatile
+ * ones; volatility is handled by the optimizer. */
 
 typedef struct E E;
 
@@ -654,7 +646,7 @@ emitins(Ins i, E *e)
 	case Oextsb:
 	case Oextub:
 	case Ostoreb:
-		/* Cproc-Linux patch: in 32-bit mode the low byte
+		/* in 32-bit mode the low byte
 		 * of %esi/%edi/%ebp/%esp has no encoding
 		 * (%sil etc. need REX); route byte sources
 		 * in those registers through %eax (saved
@@ -663,7 +655,7 @@ emitins(Ins i, E *e)
 		 * is discarded instead of restored. */
 		if (isreg(i.arg[0]) && badbyte(i.arg[0])) {
 			if (i.op == Ostoreb) {
-				/* Cproc-Linux patch: the scratch reg
+				/* the scratch reg
 				 * must not be the destination
 				 * Mem's base/index reg (%eax
 				 * clobbered an %eax-based store
@@ -704,7 +696,7 @@ emitins(Ins i, E *e)
 		}
 		/* fall through */
 	case Osub:
-		/* Cproc-Linux patch (mirrors amd64/emit.c): when
+		/* (mirrors amd64/emit.c): when
 		 * the destination register already holds
 		 * arg[1], compute arg[0]-arg[1] as
 		 * arg[1] negated plus arg[0] instead of the
@@ -723,7 +715,7 @@ emitins(Ins i, E *e)
 	case Oshl:
 	case Oshr:
 	case Osar:
-		/* Cproc-Linux patch: a register-count shift
+		/* a register-count shift
 		 * whose destination is %ecx itself (the
 		 * count register) cannot go through the
 		 * 2-address form: loading arg[0] into %ecx
@@ -790,7 +782,7 @@ emitins(Ins i, E *e)
 			break;
 		}
 		if (i.op == Omul) {
-			/* Cproc-Linux patch: the guest assembler
+			/* the guest assembler
 			 * mis-encodes two-operand imull with
 			 * an immediate source (as.c emits
 			 * 0F AF with a disp32 mem operand:

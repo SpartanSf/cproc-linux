@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Weekly mainline check (Linux 7.4-rc7 is the optional/scheduled job).
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Keep parallel kernel builds within a standard 4-core GitHub runner.
+  JOBS: "4"
+
+jobs:
+  fast:
+    name: fast (no QEMU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils libc6-dev xz-utils bzip2 cpio curl \
+            ca-certificates patch file
+      - name: Toolchain, self-tests, golden, QBE
+        run: sh ci/check.sh --fast
+
+  kernel-6.12:
+    name: Linux 6.12.122 GCC-free build + boot
+    runs-on: ubuntu-latest
+    needs: fast
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and QEMU dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils libc6-dev xz-utils bzip2 cpio curl \
+            ca-certificates patch file qemu-system-x86 bc bison flex \
+            libelf-dev libzstd-dev
+      - name: Compute source cache key
+        id: src
+        run: echo "key=$(sh ci/source-cache-key.sh)" >> "$GITHUB_OUTPUT"
+      - name: Cache pinned kernel tarballs
+        uses: actions/cache@v4
+        with:
+          path: build/src/linux-6.12.122.tar.xz
+          key: ${{ runner.os }}-${{ steps.src.outputs.key }}-612
+      - name: Verify pinned downloads, build, and boot
+        run: sh ci/check.sh --kernel 6.12.122 --boot
+
+  kernel-7.4:
+    name: Linux 7.4-rc7 GCC-free build + boot (scheduled)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    needs: fast
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and QEMU dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils libc6-dev xz-utils bzip2 cpio curl \
+            ca-certificates patch file qemu-system-x86 bc bison flex \
+            libelf-dev libzstd-dev
+      - name: Compute source cache key
+        id: src
+        run: echo "key=$(sh ci/source-cache-key.sh)" >> "$GITHUB_OUTPUT"
+      - name: Cache pinned kernel tarballs
+        uses: actions/cache@v4
+        with:
+          path: build/src/linux-7.4-rc7.tar.gz
+          key: ${{ runner.os }}-${{ steps.src.outputs.key }}-74
+      - name: Verify pinned downloads, build, and boot
+        run: sh ci/check.sh --kernel 7.4-rc7 --boot

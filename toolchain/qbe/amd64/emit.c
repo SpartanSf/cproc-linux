@@ -86,7 +86,7 @@ static struct {
 	{ Omul,     Ks, "+mulss %1, %=" },
 	{ Omul,     Kd, "+mulsd %1, %=" },
 	{ Odiv,     Ka, "-div%k %1, %=" },
-	/* Cproc-Linux patch: volatile is optimizer-level only;
+	/* volatile is optimizer-level only;
 	 * volatile loads/stores emit the plain mov below. */
 	{ Ostorel,  Ka, "movq %L0, %M1" },
 	{ Ostorew,  Ka, "movl %W0, %M1" },
@@ -134,7 +134,7 @@ static struct {
 #undef X
 	{ Oflagfeq, Ki, "setz %B=\n\tmovzb%k %B=, %=" },
 	{ Oflagfne, Ki, "setnz %B=\n\tmovzb%k %B=, %=" },
-	/* cproc-linux native inline-asm ops */
+	/* native inline-asm ops */
 	{ Oaddmb,   Ka, "addb %B0, %M1" },
 	{ Oaddmw,   Ka, "addw %H0, %M1" },
 	{ Oaddml,   Ka, "addl %W0, %M1" },
@@ -374,7 +374,7 @@ emitcopy(Ref r1, Ref r2, int k, E *e)
 	icp.arg[0] = r2;
 	icp.to = r1;
 	icp.cls = k;
-	icp.arg[1] = R; /* Cproc-Linux: defined for the -no-sse scan in emitins */
+	icp.arg[1] = R; /* defined for the -no-sse scan in emitins */
 	emitins(icp, e);
 }
 
@@ -535,7 +535,7 @@ emitins(Ins i, E *e)
 	Con *con;
 	char *sym;
 
-	/* Cproc-Linux patch: -no-sse belt-and-braces.  The abi0 scan
+	/* -no-sse belt-and-braces.  The abi0 scan
 	 * in targ.c already rejects float IL; this catches any
 	 * SSE/xmm use materialized later (internal copies, the
 	 * float Odiv/Oswap xmm15 dances, float constants)
@@ -1406,7 +1406,7 @@ emitins(Ins i, E *e)
 		}
 		if (rtype(i.to) == RSlot
 		&& (t0 == RSlot || t0 == RMem)) {
-			/* Cproc-Linux patch: under -no-sse route the
+			/* under -no-sse route the
 			 * mem-mem copy through the reserved R11
 			 * GPR scratch (never allocated, never a
 			 * SysV arg/ret reg, and never a mem base
@@ -1561,7 +1561,7 @@ emitins(Ins i, E *e)
 		emitcopy(i.arg[1], TMP(XMM0+15), i.cls, e);
 		break;
 	case Oxtest:
-		/* Cproc-Linux patch: test has no mem-mem encoding,
+		/* test has no mem-mem encoding,
 		 * so a mem-mem Oxtest (both operands spilled
 		 * or folded to memory after isel) cannot go
 		 * through the table.  Route the first operand
@@ -1626,7 +1626,7 @@ emitins(Ins i, E *e)
 	}
 }
 
-/* cproc-linux: mark direct tail calls in frame-less functions.
+/* mark direct tail calls in frame-less functions.
  *
  * A leaf-like wrapper such as __x64_sys_openat() or a case block of the
  * syscall dispatch function ends in "call f; return".  When the caller has
@@ -1760,7 +1760,7 @@ amd64_sysv_emitfn(Fn *fn, FILE *f)
 		o = -176;
 		for (r=amd64_sysv_rsave; r<&amd64_sysv_rsave[6]; r++, o+=8)
 			fprintf(f, "\tmovq %%%s, %d(%%rbp)\n", rname[*r][0], o);
-		/* Cproc-Linux patch: under -no-sse skip the xmm save
+		/* under -no-sse skip the xmm save
 		 * area (float varargs already died in the scan,
 		 * so caller AL=0 by construction); the 176-byte
 		 * frame layout is unchanged, xmm area uninitialized. */

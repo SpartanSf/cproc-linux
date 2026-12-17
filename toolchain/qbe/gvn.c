@@ -220,7 +220,7 @@ assoccon(Fn *fn, Blk *b, Ins *i1)
 	if ((i1->cls == Kl  && c.bits.i < 0)
 	|| (i1->cls == Kw && (int32_t)c.bits.i < 0)) {
 		fail = negcon(i1->cls, &c);
-		(void)fail; /* Cproc-Linux: assert-only use */
+		(void)fail; /* assert-only use */
 		assert(fail == 0);
 		op = Osub;
 	}
@@ -238,7 +238,7 @@ killins(Fn *fn, Ins *i, Ref r)
 	*i = (Ins){.op = Onop};
 }
 
-/* cproc-linux: simplify (bool_cmp(a,b) == 0/1) into the comparison
+/* simplify (bool_cmp(a,b) == 0/1) into the comparison
  * itself or its inverse; C `!!x` / `== 0` macro chains expand to these. */
 static int
 cmpopp(int op)
@@ -296,7 +296,7 @@ dedupins(Fn *fn, Blk *b, Ins *i)
 	Ins *i1;
 
 	normins(fn, i);
-	/* Cproc-Linux patch: loads/stores are already pinned and
+	/* loads/stores are already pinned and
 	 * hence never CSE'd here; the explicit vol check
 	 * keeps volatile accesses out of the GVN table (and
 	 * out of copyref/foldref below) even if they ceased

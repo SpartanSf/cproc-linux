@@ -59,9 +59,9 @@ struct Amd64Op {
 
 /* targ.c */
 extern Amd64Op amd64_op[];
-extern int amd64_nosse; /* Cproc-Linux patch: -no-sse */
-extern int qbe_no_endbr; /* cproc-linux: omit CET endbr64 prologues */
-void amd64_nosse_init(Target *); /* Cproc-Linux patch */
+extern int amd64_nosse; /* -no-sse */
+extern int qbe_no_endbr; /* omit CET endbr64 prologues */
+void amd64_nosse_init(Target *);
 
 /* sysv.c (abi) */
 extern int amd64_sysv_rsave[];

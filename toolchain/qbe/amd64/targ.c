@@ -12,7 +12,7 @@ amd64_memargs(int op)
 	return amd64_op[op].nmem;
 }
 
-/* Cproc-Linux patch: -no-sse.  When set, amd64_nosse_init() reserves
+/* -no-sse.  When set, amd64_nosse_init() reserves
  * R11 as an emit-time scratch register (via rglob, like the
  * pre-allocated RBP/RSP) and amd64_abi0() lowers all
  * floating-point IL to integer code: s/d values travel as

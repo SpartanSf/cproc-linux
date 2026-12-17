@@ -1,11 +1,9 @@
 /*
- * asm "i" operands may name an automatic object whose initializer is an
- * integer/pointer constant and that is never assigned and never has its
- * address taken.  Such an object holds that value for its whole lifetime,
- * so the value can be used as the immediate.  GCC gets the same result by
- * constant-propagating the local after inlining; the kernel relies on it
- * for the WARN flag word in arch/x86/include/asm/bug.h, where
- * __auto_type __flags = BUGFLAG_WARNING|(flags) is passed to an "i" operand.
+ * asm "i" operands may name an automatic object with a constant
+ * initializer that is never assigned or address-taken: it holds that value
+ * for its lifetime.  GCC does the same by constant-propagating the local
+ * after inlining; the kernel relies on it for the WARN flag word in
+ * arch/x86/include/asm/bug.h.
  */
 static int add_const(int *p)
 {

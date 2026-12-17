@@ -1,10 +1,7 @@
-/* Regression: an always_inline helper whose asm goto has parameter-dependent
- * immediate operands must be expanded at each call site.  Its captured
- * out-of-line body has that asm statement skipped, so it used to be summarised
- * as "always returns 1" and folded to a constant, dropping the bit test.
- *
- * The checks use bits that are clear in cap[] so a wrongly folded constant
- * call is visible at run time. */
+/* An always_inline helper whose asm goto needs parameter-dependent
+ * immediates must expand at each call site.  Otherwise the skipped asm
+ * leaves a constant return that folds the bit test away.  The checks use
+ * bits clear in cap[] so bad folding is visible at run time. */
 static unsigned char cap[16];
 
 static inline __attribute__((always_inline)) int

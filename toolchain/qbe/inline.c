@@ -4,17 +4,12 @@
 extern int qbe_code16;
 extern int qbe_kernel_cmodel;
 
-/* cproc-linux: small-function inliner.
+/* Small-function inliner.
  *
- * cproc emits static inline and file-local helper functions as ordinary
- * out-of-line functions.  This pass runs after all functions of one input
- * have been parsed and before the QBE optimization pipeline.  It clones
- * straight-line local functions (< 80 instructions, no branches or
- * phis) into their call sites, then drops local functions that are no
- * longer referenced.  Inlining happens on the parsed IL, so the normal
- * QBE passes (slot promotion, SSA, GVN, etc.) optimize the combined
- * body afterwards.
- */
+ * Runs after all functions of one input are parsed and before the QBE
+ * pipeline.  It clones straight-line local functions into their call
+ * sites, then drops local functions that are no longer referenced, so
+ * the normal passes optimize the combined body. */
 
 enum {
 	INLINE_MAX_INS = 400,
@@ -190,15 +185,12 @@ presimpl_phi_drop(Blk *blk, Blk *pred)
 	}
 }
 
-/* Lightweight pre-inline cleanup of parsed (non-SSA) IL.
- *
- * cproc lowers constant `if (0)` / `switch (sizeof(...))` macros to
- * ordinary blocks and comparison instructions; QBE only folds those
- * later in GVN.  Before inlining, such dead blocks, constant branch
- * chains and dead pure ops inflate the block/instruction counts and
- * make small always_inline helpers look huge (e.g. get_current/percpu/
- * atomic helpers).  Fold constant conditions, redirect those branches,
- * drop unreachable blocks, fix phis, and eliminate unused pure ops. */
+/* Pre-inline cleanup of parsed (non-SSA) IL.  cproc lowers constant
+ * `if (0)` / `switch (sizeof(...))` macros to ordinary blocks and compare
+ * instructions, which QBE only folds later in GVN.  Folding them here
+ * keeps small helpers (get_current/percpu/atomic) under the inline
+ * thresholds: fold constant conditions, drop unreachable blocks, fix
+ * phis, and remove unused pure ops. */
 static void
 presimpl(Fn *fn)
 {
@@ -1396,26 +1388,17 @@ scanrefs(Fn *fn, struct fmap *m, uchar *keep, int *queue, int *qt)
 #undef SCANREF
 }
 
-/* cproc-linux: dead argument elision.
+/* Dead argument elision.
  *
- * GCC's IPA pass replaces the arguments of a call with arbitrary values when
- * the callee (defined in the same translation unit) does not read the
- * corresponding parameter.  Besides saving code this drops address
- * computations, so a reference to a linker-script symbol disappears from an
- * argument that is never examined.  Linux relies on that: with CPU
- * mitigations configured out, alternative.c still calls the no-op stubs
+ * Replaces an argument with zero when the callee (defined in the same
+ * input) never reads that parameter.  The ABI is unchanged and argument
+ * side effects still run.  Linux depends on this: an unused parameter
+ * carrying a linker-script symbol (e.g. apply_retpolines() when CPU
+ * mitigations are configured out) must not keep that section alive.
  *
- *     apply_retpolines(__retpoline_sites, __retpoline_sites_end);
- *
- * whose parameter lists are unused, and the stub sections are then not
- * emitted by vmlinux.lds.S.  Pass a zero in place of such an argument; the
- * call ABI is unchanged, only the value is.
- *
- * Only plain scalar parameters (Opar) of non-variadic, non-aggregate-return
- * callees are considered, and only direct calls to a named function in the
- * same input are rewritten.  Argument expressions still run where they have
- * side effects; only the value handed to an unused parameter changes.
- */
+ * Only plain scalar parameters (Opar) of non-variadic,
+ * non-aggregate-return callees are considered, and only direct calls to
+ * a named function in the same input. */
 struct deada {
 	int npar;
 	uint *partmp;
@@ -1591,15 +1574,11 @@ deadarg(Fn **fns, int nfns, struct fmap *m)
 					     co->sym.type == SExt)) {
 						ci = fmap_find(m, str(co->sym.id));
 						/* An exported default-visibility
-						 * callee may be interposed by
-						 * another object, so the
-						 * function that actually runs
-						 * need not be the one analyzed
-						 * here: keep the real argument.
-						 * Hidden symbols and kernel
-						 * builds (which rely on elision
-						 * for apply_retpolines) keep
-						 * the old behavior. */
+						 * callee may be interposed, so
+						 * the function that runs need not
+						 * be the analysed one: keep the
+						 * real argument.  Hidden symbols
+						 * and kernel builds keep eliding. */
 						if (ci >= 0 && ci != i && da[ci].ok &&
 						    !fns[ci]->lnk.weak &&
 						    (!fns[ci]->lnk.export ||
@@ -1734,26 +1713,16 @@ qbe_inline(Fn **fns, int nfns)
 	return w;
 }
 
-/* cproc-linux: pre-SSA loop rotation.
+/* Pre-SSA loop rotation.
  *
- * cproc emits while loops in the classic header-test shape:
+ * cproc emits while loops as H: cond; jnz B,E / B: ...; jmp H.  Clone the
+ * pure condition block to a latch H2 and redirect the backedge, so layout
+ * can place H2 after the latch and emit a single conditional branch:
  *
- *     H: cond; jnz B, E
- *     B: ...; jmp H
- *     E:
+ *     H: cond; jnz B, E   B: ...; jmp H2   H2: cond; jnz B, E
  *
- * This costs an extra unconditional branch per iteration and makes the
- * loop body span two chained TBs under TCG.  Clone the (pure) condition
- * block to a new latch block H2 and redirect the backedge to H2:
- *
- *     H:  cond; jnz B, E      (entry guard)
- *     B:  ...; jmp H2
- *     H2: cond; jnz B, E
- *
- * The block layout pass then places H2 right after the latch and emits the
- * backedge as a single conditional branch.  Runs before SSA/promotion, so
- * loop-carried variables are ordinary alloc/load/store instructions and the
- * cloned condition simply re-reads their current values. */
+ * Runs before SSA/promotion, so loop-carried values are still ordinary
+ * alloc/load/store and the cloned condition re-reads them. */
 
 static int
 rotpure(Ins *i)
@@ -1946,7 +1915,7 @@ qbe_rotate(Fn *fn)
 	}
 }
 
-/* cproc-linux: small SSA peepholes before GCM/isel.
+/* small SSA peepholes before GCM/isel.
  *  - extuw(xor(D, and(B, 255))) with D an unsigned byte -> extub(xor(D, B))
  *  - Oextuw from an instruction that already writes a 32-bit register on
  *    amd64 becomes Ouwcopy, which the emitter drops when coalesced. */
@@ -2150,7 +2119,7 @@ qbe_peephole(Fn *fn)
 	}
 }
 
-/* cproc-linux: materialize global-address constants feeding Oadd into
+/* materialize global-address constants feeding Oadd into
  * explicit temporaries before GCM, so loop-invariant symbol bases (e.g.
  * table lookups $table + index*scale) are hoisted to the loop preheader
  * instead of emitting a fresh lea inside the loop during isel. */
@@ -2205,7 +2174,7 @@ qbe_splitaddr(Fn *fn)
 	}
 }
 
-/* cproc-linux: small local list-scheduling pass after GCM.
+/* small local list-scheduling pass after GCM.
  * Swap adjacent pure instructions and loads to shorten live ranges:
  *  - a pure op and a following load that shares an input with it are
  *    reordered load-first, so the op can reuse the dying input register;
