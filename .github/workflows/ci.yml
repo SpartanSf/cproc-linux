@@ -35,7 +35,7 @@ jobs:
       - name: Toolchain, self-tests, golden, QBE
         run: sh ci/check.sh --fast
 
-  kernel-6.12:
+  kernel-6_12:
     name: Linux 6.12.122 GCC-free build + boot
     runs-on: ubuntu-latest
     needs: fast
@@ -60,7 +60,7 @@ jobs:
       - name: Verify pinned downloads, build, and boot
         run: sh ci/check.sh --kernel 6.12.122 --boot
 
-  kernel-7.4:
+  kernel-7_4:
     name: Linux 7.4-rc7 GCC-free build + boot (scheduled)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
