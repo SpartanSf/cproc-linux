@@ -1,7 +1,7 @@
-# Regression test for GVN folding a jnz on a full 64-bit constant.  jnz
-# tests the low 32 bits only, so 0x100000000 is false and 0x100000001 is
-# true.  The constant must reach GVN through a load and a phi (presimpl
-# folds a direct copy first).
+# Regression test for GVN folding a jnz on a 64-bit constant.  jnz tests
+# the low 32 bits, so 0x100000000 is false and 0x100000001 is true.  The
+# constant must reach GVN through a load and a phi (presimpl folds a direct
+# copy first).
 
 # constant propagated through a store/load pair in another block
 export function w $storeload() {
@@ -48,7 +48,7 @@ export function w $lowword() {
 	ret 0
 }
 
-# a long variable branch keeps testing the low word
+# a long variable branch tests the low word
 export function w $longvar(l %x) {
 @start
 	jnz %x, @T, @F

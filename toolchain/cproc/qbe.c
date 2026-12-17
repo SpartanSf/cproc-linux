@@ -1475,9 +1475,13 @@ funcjnz(struct func *f, struct value *v, struct type *t, struct block *l1, struc
 		return;
 	}
 	if (t && t->kind == TYPEINT128) {
-		/* true when either 64-bit word is non-zero */
-		v = funcinst(f, IOR, 'l',
-			int128word(f, v, 0), int128word(f, v, 1));
+		/* true when either 64-bit word is non-zero; compare each word
+		 * before branching because QBE's jnz tests the low 32 bits. */
+		struct value *lo = int128word(f, v, 0);
+		struct value *hi = int128word(f, v, 1);
+		v = funcinst(f, IOR, 'w',
+			funcinst(f, ICNEL, 'w', lo, mkintconst(0)),
+			funcinst(f, ICNEL, 'w', hi, mkintconst(0)));
 		t = NULL;
 	}
 	if (t && v->kind != VALUE_INTCONST) {
@@ -1489,7 +1493,8 @@ funcjnz(struct func *f, struct value *v, struct type *t, struct block *l1, struc
 		*/
 		if (t->prop & PROPINT && t->size < 4)
 			v = convert(f, &typeint, t, v);
-		else if (t->prop & PROPFLOAT || t->size > 4)
+		else if (t->prop & PROPFLOAT || t->size > 4 ||
+		         (t->size == 4 && v->cls == 'l'))
 			v = convert(f, &typebool, t, v);
 	}
 	b->jump.kind = JUMP_JNZ;

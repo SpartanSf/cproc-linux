@@ -715,15 +715,17 @@ export
 function w $truthy(:uint128.1 %.548) {
 @start.41
 @body.42
-	%.549 =l add %.548, 8
-	%.550 =l loadl %.549
-	%.551 =l loadl %.548
-	%.552 =l or %.551, %.550
-	jnz %.552, @cond_true.43, @cond_false.44
+	%.549 =l loadl %.548
+	%.550 =l add %.548, 8
+	%.551 =l loadl %.550
+	%.552 =w cnel %.551, 0
+	%.553 =w cnel %.549, 0
+	%.554 =w or %.553, %.552
+	jnz %.554, @cond_true.43, @cond_false.44
 @cond_true.43
 	jmp @cond_join.45
 @cond_false.44
 @cond_join.45
-	%.553 =w phi @cond_true.43 1, @cond_false.44 0
-	ret %.553
+	%.555 =w phi @cond_true.43 1, @cond_false.44 0
+	ret %.555
 }
