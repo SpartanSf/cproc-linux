@@ -448,6 +448,75 @@ if "$DRIVER" -c -o "$TMP/asm/multi.o" "$TMP/asm/a.S" "$TMP/asm/plain.s" >/dev/nu
 else
 	note_pass "assembly rejects -o with multiple inputs"
 fi
+# --- Assembler SIMD encoding/execution regressions -----------------------
+# The Linux kernel's lib/crypto x86 SHA-256/BLAKE2s primitives need the
+# SSE2/SSSE3/SSE4.1, SHA, BMI2, AVX/AVX2 and AVX-512VL encodings that the
+# replacement as gained; tests/asm_simd_enc.s pins their bytes to what GNU
+# as produces, tests/asm_simd.S checks the semantics at run time.
+AS_BIN=${AS_BIN:-$ROOT/build/binutils/bin/as}
+OBJCOPY_BIN=${OBJCOPY_BIN:-$ROOT/build/binutils/bin/objcopy}
+if [ -x "$AS_BIN" ] && [ -x "$OBJCOPY_BIN" ]; then
+	if "$AS_BIN" -o "$TMP/asm/simd_enc.o" "$ROOT/tests/asm_simd_enc.s" 2>"$TMP/asm/simd_enc.log" &&
+	   "$OBJCOPY_BIN" -O binary --only-section=.text "$TMP/asm/simd_enc.o" \
+		"$TMP/asm/simd_enc.bin"; then
+		got=$(od -An -tx1 -v "$TMP/asm/simd_enc.bin" | tr -d ' \n')
+		want='660ffcd1660ffde3660ffed166450fd4f7660ff8f5660ffae3660fdbf566440fdfc766410febc866440fefc7660f60d1660f62e5660f6ce6660f68d1660f6dd7660f76d1660f66e3660fe0f566440fd5c766450ff4d166450fdae366450fdef5660ff6d1f30f6f0ff30f7f5710660f6ff966440f6f050000000066440f7f74242066410f7f0424660f6f408066410f3800e4660f38002500000000660f3a0fc604660f70c91b660f70d7faf30f70d140f20f70d140660f72f119660f72d207660f73d211660f73f905660f73da03660f73f320660f72e412660f71f50966450fd2c866450ff2da66440f6ef9660f7ee0660fd6672066480f7ee866480f6ef30f38cbd10f38ccdc0f38cddec5796fd0c5797ff2c5fa6f26c5fe6f36c5fa7f07c57e7f4720c57d7fc6c5f96ee9c5f9d66720c5f9fec1c4c179fec0c44159fe0c24c57dfe0c86c5d9d4e5c4c159efdfc5e1ebdac5eddbd9c4c25900e5c4e25d002500000000c5f970d7fac5fd70d050c5e972d107c5e172f119c4e3410fc604c4e3450fc604c4e37d46e220c4437d39c001c4627d3100c4627d314808c5f877c463fbf0ea19c4637bf0c00d490fca0fc962f1650872c31062f1750872c10762f16d0872ca0462d36d0825c29662d3650825cb9662724d2876c762724d2876cf'
+		if [ "$got" = "$want" ]; then
+			note_pass "SIMD encodings match GNU as"
+		else
+			note_fail "SIMD encoding bytes differ (got $(echo "$got" | cut -c1-32)...)"
+		fi
+	else
+		note_fail "SIMD encoding assembly failed: $(cat "$TMP/asm/simd_enc.log")"
+	fi
+	# .octa takes comma-separated 128-bit values: the kernel's AVX2
+	# SHA-256 shuffle masks are written as `.octa mask, mask`.
+	printf '\t.section .rodata.octa_test, "aM", @progbits, 32\n' > "$TMP/asm/octa.s"
+	printf '\t.octa 0x0102030405060708090a0b0c0d0e0f10,0x1112131415161718191a1b1c1d1e1f20\n' \
+		>> "$TMP/asm/octa.s"
+	if "$AS_BIN" -o "$TMP/asm/octa.o" "$TMP/asm/octa.s" &&
+	   "$OBJCOPY_BIN" -O binary --only-section=.rodata.octa_test \
+		"$TMP/asm/octa.o" "$TMP/asm/octa.bin"; then
+		octa=$(od -An -tx1 -v "$TMP/asm/octa.bin" | tr -d ' \n')
+		want_octa=100f0e0d0c0b0a090807060504030201201f1e1d1c1b1a191817161514131211
+		if [ "$octa" = "$want_octa" ]; then
+			note_pass ".octa comma-separated values"
+		else
+			note_fail ".octa multi-value bytes ($octa)"
+		fi
+	else
+		note_fail ".octa multi-value assembly"
+	fi
+	# Cross-check against the host assembler when one is installed.
+	if command -v as >/dev/null 2>&1 &&
+	   as -o "$TMP/asm/simd_enc.gas.o" "$ROOT/tests/asm_simd_enc.s" 2>/dev/null &&
+	   "$OBJCOPY_BIN" -O binary --only-section=.text "$TMP/asm/simd_enc.gas.o" \
+		"$TMP/asm/simd_enc.gas.bin" &&
+	   cmp -s "$TMP/asm/simd_enc.bin" "$TMP/asm/simd_enc.gas.bin"; then
+		note_pass "SIMD encodings vs host as"
+	elif command -v as >/dev/null 2>&1; then
+		note_fail "SIMD encodings differ from host as"
+	fi
+	# Execute the instructions: assemble with the replacement as, compile
+	# the driver with cproc and link both with the host toolchain.
+	feat=$(grep -m1 '^flags' /proc/cpuinfo 2>/dev/null |
+		grep -oE 'bmi2|avx2' | sort -u | paste -sd, -)
+	if CPROC_AS="$AS_BIN" "$DRIVER" -c -o "$TMP/asm/simd_rt.o" \
+		"$ROOT/tests/asm_simd.S" &&
+	   "$DRIVER" -c -o "$TMP/asm/simd_drv.o" "$ROOT/tests/asm_simd.c" &&
+	   "$GCC" -no-pie "$TMP/asm/simd_drv.o" "$TMP/asm/simd_rt.o" \
+		-o "$TMP/asm/simd_rt"; then
+		if "$TMP/asm/simd_rt" "$feat"; then
+			note_pass "SIMD instruction execution"
+		else
+			note_fail "SIMD instruction execution (rc=$?)"
+		fi
+	else
+		note_fail "SIMD execution build"
+	fi
+else
+	note_fail "SIMD tests need build/binutils/bin/{as,objcopy}"
+fi
 
 # Standalone cpp dependency generation and system-header filtering.
 mkdir -p "$TMP/cppdep/sys"

@@ -47,11 +47,46 @@ corresponding kernel build/boot re-verified.
 | `arch/x86/include/asm/asm.h` | as 6.12 | (c) | kept |
 | `arch/x86/kernel/vmlinux.lds.S` - 3 sections | as 6.12 | (c) | **retired** |
 | `arch/x86/kernel/fpu/regset.c` | as 6.12 | (c)+(d) | kept |
-| `lib/crypto/sha256.c` - use the generic path | x86 SIMD .S files cannot be assembled by the replacement `as` (`unsupported SSE instruction 'punpckldq'`) | (b) | kept |
-| `lib/crypto/Makefile` - drop the x86 SIMD objects | same | (b) | kept |
-| `lib/crypto/blake2s.c` - use the generic path | same | (b) | kept |
+| `lib/crypto/sha256.c` - use the generic path | the replacement `as` rejected the x86 SIMD `.S` files (`unsupported SSE instruction 'punpckldq'`) | (a) | **retired**: `as` encodes the SSE2/SSSE3/SSE4.1, SHA-NI, BMI2 and AVX/AVX2/AVX-512VL forms the primitives use (see below) |
+| `lib/crypto/Makefile` - drop the x86 SIMD objects | same | (a) | **retired**, same fix; `lib/crypto/x86/{sha256-{ssse3,avx,avx2,ni}-asm,blake2s-core}.o` build again |
+| `lib/crypto/blake2s.c` - use the generic path | same | (a) | **retired**, same fix |
 | `lib/zstd/common/compiler.h` - `DONT_VECTORIZE` empty | `__attribute__((optimize("no-tree-vectorize")))`; cproc already accepts and ignores `optimize`, so the attribute was harmless | (a, already fixed) | **retired** |
 | `tools/objtool/check.c` - skip `.Lloc_*` symbols without instructions | replacement `as` emits `STT_NOTYPE` local labels; objtool tolerates them as-is | (a, already fixed) | **retired** |
+
+### x86 SIMD assembler support (retires the `lib/crypto` hunks)
+
+`toolchain/binutils/as.c` now encodes the vector instruction families the
+kernel's SHA-256 and BLAKE2s primitives need:
+
+* legacy SSE/SSE2 packed integer ALU, shifts and moves
+  (`paddd/q`, `psubd`, `pand(n)`, `por`, `pxor`, `punpck{l,h}{dq,qdq}`,
+  `psll/psrl/psra{,d,q}`, `pslldq`, `psrldq`, `movdqa`, `movdqu`);
+* SSSE3/SSE4.1 shuffles (`pshufb`, `palignr`, `pshufd`, `pshufhw`, `pshuflw`);
+* SHA extensions (`sha256rnds2`, `sha256msg1`, `sha256msg2`, no prefix);
+* BMI2 `rorx` and GP `bswap`;
+* AVX/AVX2 via 2/3-byte VEX prefixes with `ymm` operands, three-operand
+  form (`vpshufb`, `vpalignr`, `vperm2i128`, `vextracti128`, `vpmovzxbd`,
+  `vzeroupper`, ...);
+* AVX-512VL via EVEX prefixes (`vprord`, `vprold`, `vpternlogd`,
+  `vpermi2d`).
+
+The encodings are byte-identical to GNU as for the instructions in
+`tests/asm_simd_enc.s` (see `tests/self-test.sh`), `tests/asm_simd.S`
+executes the same instructions, and `tests/asm_kernel_simd.sh` links the
+kernel objects built by the verifier against reference SHA-256/BLAKE2s
+implementations and compares digests over 1..40 blocks.
+
+Two assembler gaps that only surfaced with these files are fixed as well:
+comma-separated `.octa` values (the AVX2 shuffle masks are
+`.octa mask, mask`, and dropping the second half silently produced wrong
+hashes) and GAS operator precedence in displacements (`K256+32*4(%rip)`,
+`(\i-32)*4(%rax)`).
+
+Families still not encoded (not needed by any object this config builds):
+AES-NI/PCLMUL (`aes-*`, `ghash-pclmul`), AVX-512 crypto (`aria`, `sm4`,
+`vaes`), the ChaCha/Poly1305/SHA-1/SHA-512 `.S` files (their
+`CONFIG_CRYPTO_LIB_*_ARCH` symbols are off), plus `ymm16..31`/mask-register
+operands (`k1..k7`) and EVEX disp8*N compression.
 
 ## Remaining work, in order of value
 
@@ -62,5 +97,6 @@ corresponding kernel build/boot re-verified.
    both cross-function constant propagation and value-based branch folding.
 2. **`__int128`** - see `toolchain/cproc/doc/int128.md`; retires the
    `types.h` hunk in both trees.
-3. **SSE/AVX assembly** in the replacement assembler - retires the
-   `lib/crypto` hunks and lets the kernel use its SIMD SHA-256/BLAKE2s.
+3. ~~**SSE/AVX assembly** in the replacement assembler~~ - done: the
+   `lib/crypto` hunks are retired and the kernel builds and runs its SIMD
+   SHA-256/BLAKE2s again.

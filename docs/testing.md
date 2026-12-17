@@ -1,13 +1,13 @@
 # Testing
 
-This page describes the 0.3.1 test suites, how to reproduce them, and the
+This page describes the 0.3.2 test suites, how to reproduce them, and the
 current verification results.
 
 ## Summary
 
 | Check | Command | Result |
 |---|---|---|
-| Self-tests | `./tests/self-test.sh` | 103 passed, 0 failed |
+| Self-tests | `./tests/self-test.sh` | 107 passed, 0 failed |
 | Upstream cproc golden suite | `(cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)` | 201/201 passed |
 | QBE suite (amd64) | `(cd toolchain/qbe && ln -s ../../build/bin/qbe qbe && ./tools/test.sh all)` | All is fine (85 `.ssa` cases) |
 | Linux 7.4-rc7 GCC-free build + boot | `./tools/verify-kernel-7.4.sh` | 683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
@@ -56,13 +56,13 @@ Environment overrides:
 | `DRIVER` | `tools/cc-cproc` | `cc-cproc` wrapper under test. |
 | `CC` | `gcc` | Host compiler used for linking / host fallback checks. |
 
-On the 0.3.1 baseline the script prints:
+On the 0.3.2 baseline the script prints:
 
 ```text
-self-test: 103 passed, 0 failed
+self-test: 107 passed, 0 failed
 ```
 
-The 103 assertions cover:
+The 107 assertions cover:
 
 - **Compiler/frontend regressions through `cproc`** — ranges/designators,
   overflow, statement expressions and evaluation order, `__auto_type`,
@@ -109,7 +109,7 @@ without building cproc inside the source tree:
 (cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)
 ```
 
-On the 0.3.1 baseline this ends with `201/201 tests passed`. Tests without
+On the 0.3.2 baseline this ends with `201/201 tests passed`. Tests without
 a `+arch` suffix run as `x86_64-sysv`; a `+arch` suffix selects another
 cproc target name.
 
@@ -124,9 +124,9 @@ host with the built `build/bin/qbe`:
 ```
 
 The harness iterates the non-underscore `test/*.ssa` files (85 on the
-0.3.1 baseline) and ends with `All is fine!`. `TARGET=arm64` and
+0.3.2 baseline) and ends with `All is fine!`. `TARGET=arm64` and
 `TARGET=rv64` require cross compilers and qemu-user; they are not
-validated as part of the Cproc-Linux system path in 0.3.1. QBE has no
+validated as part of the Cproc-Linux system path in 0.3.2. QBE has no
 i386 runner in `tools/test.sh`.
 
 ## GCC-free kernel validation
@@ -139,8 +139,8 @@ The automated path:
 ```
 
 Each script downloads the pinned tarball into `build/src/`, checks its
-SHA-256, re-extracts, applies the compatibility patch (9 files for
-7.4-rc7, 6 files for 6.12.122), runs `olddefconfig`, builds `bzImage`
+SHA-256, re-extracts, applies the compatibility patch (6 files for each of
+7.4-rc7 and 6.12.122), runs `olddefconfig`, builds `bzImage`
 with the GCC-free path, builds a smoke initramfs, boots it in QEMU, and
 exits 0 only on `CPROC_BOOT: RESULT OK`.
 
@@ -172,11 +172,11 @@ The manual procedure with a separate tree and the 6.12.122 config:
 5. Verify the result. The 6.12.122 verifier reports 681 cproc ok
    (630 target + 51 host-tool), 0 gcc fallback, 0 cproc errors. The
    7.4-rc7 verifier reports 683 `CC` + 18 `HOSTCC`, 715 cproc C
-   invocations, 44 asm-preprocess invocations, 0 fallbacks, 1,645
-   `objtool` warnings, 11 modpost warnings, and 0 compiler warnings. The
-   kernel compatibility patches have shrunk to 6 files (6.12.122) and 9
-   files (7.4-rc7); `tools/patches/kernel-hunks-audit.md` classifies every
-   remaining hunk.
+   invocations, 44 asm-preprocess invocations, 0 fallbacks, 1,644
+   `objtool` warnings, 11 modpost warnings, and 0 compiler warnings. Both
+   kernel compatibility patches are now 6 files; the additional
+   `tests/asm_kernel_simd.sh` checks SHA-256/BLAKE2s assembly digests, and
+   `tools/patches/kernel-hunks-audit.md` classifies every remaining hunk.
 
 A fallback row (or a failed build caused by a fake wrapper) means the
 GCC-free claim is broken for that file; inspect the TSV record and the
@@ -223,13 +223,13 @@ command line; `/init` then execs `/bin/sh`.
 
 ```sh
 ./tools/cc-cproc --version
-# cproc-linux 0.3.1 (x86_64-linux-gnu) [cproc + QBE]
+# cproc-linux 0.3.2 (x86_64-linux-gnu) [cproc + QBE]
 ./tools/cc-cproc -dumpmachine     # x86_64-linux-gnu
 ./tools/cc-cproc -dumpversion     # 5.1.0
-./build/bin/cpp --version         # cpp (Cproc-Linux) 0.3.1
-./build/bin/cproc --version       # cproc (Cproc-Linux) 0.3.1
-./build/bin/cproc-qbe --version   # cproc-qbe (Cproc-Linux) 0.3.1
-./build/bin/qbe --version         # qbe (Cproc-Linux) 0.3.1
+./build/bin/cpp --version         # cpp (Cproc-Linux) 0.3.2
+./build/bin/cproc --version       # cproc (Cproc-Linux) 0.3.2
+./build/bin/cproc-qbe --version   # cproc-qbe (Cproc-Linux) 0.3.2
+./build/bin/qbe --version         # qbe (Cproc-Linux) 0.3.2
 for t in as ld ar nm objcopy readelf; do
     ./build/binutils/bin/$t --version | head -n 1
 done

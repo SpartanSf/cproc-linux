@@ -136,11 +136,12 @@ tar -xzf "$TARBALL" -C "$ROOT/build/src"
 #   * unused attributes/clobbers: __attribute__((optimize())) is accepted and
 #     ignored (lib/zstd/common/compiler.h);
 #   * QBE elides dead call arguments, so vmlinux.lds.S needs no unconditional
-#     section symbols and objtool needs no .Lloc_* workaround.
-# What remains: no __int128 (types.h), no inlining so asm immediates from
+#     section symbols and objtool needs no .Lloc_* workaround;
+#   * the replacement assembler encodes the x86 SIMD crypto primitives, so
+#     lib/crypto/{sha256.c,blake2s.c,Makefile} use their SHA-256/BLAKE2s asm.
+# What remains: no __int128 (types.h) and no inlining, so asm immediates from
 # parameters and post-inline dead code stay (cpufeature.h, asm.h,
-# nospec-branch.h, seqlock.h, fpu/regset.c), and the replacement assembler
-# cannot assemble the x86 SIMD crypto primitives (lib/crypto).
+# nospec-branch.h, seqlock.h, fpu/regset.c).
 cp "$ROOT/tools/patches/kernel-7.4-cproc.patch" "$WORK/patches/kernel-7.4-cproc.patch"
 patch -p1 -d "$KDIR" < "$WORK/patches/kernel-7.4-cproc.patch"
 

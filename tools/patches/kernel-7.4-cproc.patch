@@ -1,5 +1,7 @@
 Kernel-side compatibility hunks still required to build Linux 7.4-rc7 with
 the Cproc-Linux cproc/QBE toolchain.  Applied by tools/verify-kernel-7.4.sh.
+The lib/crypto SIMD hunks are gone: the replacement assembler now encodes
+the SSE/AVX forms those files need.
 
 Per-hunk classification and the reason each one is still here are in
 tools/patches/kernel-hunks-audit.md; the __int128 plan is in
@@ -115,49 +117,3 @@ toolchain/cproc/doc/int128.md.
  
  /*
   * FPU tag word conversions.
---- a/lib/crypto/sha256.c
-+++ b/lib/crypto/sha256.c
-@@ -156,7 +156,7 @@
- 	memzero_explicit(W, sizeof(W));
- }
- 
--#if defined(CONFIG_CRYPTO_LIB_SHA256_ARCH) && !defined(__DISABLE_EXPORTS)
-+#if defined(CONFIG_CRYPTO_LIB_SHA256_ARCH) && !defined(__DISABLE_EXPORTS) && !defined(__cproc__)
- #include "sha256.h" /* $(SRCARCH)/sha256.h */
- #else
- #define sha256_blocks sha256_blocks_generic
---- a/lib/crypto/Makefile
-+++ b/lib/crypto/Makefile
-@@ -128,7 +128,8 @@
- ifeq ($(CONFIG_CRYPTO_LIB_BLAKE2S_ARCH),y)
- CFLAGS_blake2s.o += -I$(src)/$(SRCARCH)
- obj-$(CONFIG_ARM) += arm/blake2s-core.o
--obj-$(CONFIG_X86) += x86/blake2s-core.o
-+#if cproc-linux: x86 SIMD asm not supported; blake2s.c uses generic path
-+#endif
- endif
- 
- ################################################################################
-@@ -331,10 +332,7 @@
- libsha256-$(CONFIG_PPC) += powerpc/sha256-spe-asm.o
- libsha256-$(CONFIG_RISCV) += riscv/sha256-riscv64-zvknha_or_zvknhb-zvkb.o
- libsha256-$(CONFIG_SPARC) += sparc/sha256_asm.o
--libsha256-$(CONFIG_X86) += x86/sha256-ssse3-asm.o \
--			   x86/sha256-avx-asm.o \
--			   x86/sha256-avx2-asm.o \
--			   x86/sha256-ni-asm.o
-+# cproc-linux: x86 SIMD asm not supported; sha256.c uses generic path
- endif # CONFIG_CRYPTO_LIB_SHA256_ARCH
- 
- ################################################################################
---- a/lib/crypto/blake2s.c
-+++ b/lib/crypto/blake2s.c
-@@ -97,7 +97,7 @@
- 	}
- }
- 
--#ifdef CONFIG_CRYPTO_LIB_BLAKE2S_ARCH
-+#if defined(CONFIG_CRYPTO_LIB_BLAKE2S_ARCH) && !defined(__cproc__)
- #include "blake2s.h" /* $(SRCARCH)/blake2s.h */
- #else
- #define blake2s_compress blake2s_compress_generic

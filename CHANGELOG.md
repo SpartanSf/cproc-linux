@@ -3,6 +3,52 @@
 All notable changes to Cproc-Linux are recorded here. The project version
 is tracked in `VERSION`.
 
+## 0.3.2 — 2026-12-17
+
+The replacement assembler learns the x86 SIMD instructions the kernel uses,
+retiring the last `lib/crypto` workarounds and letting SHA-256/BLAKE2s run
+their assembly implementations again.
+
+### Assembler (`toolchain/binutils/as.c`)
+
+- Added table-driven encodings for ~90 mnemonics: SSE2 packed integer
+  (`padd*`, `psub*`, `pand(n)`, `por`, `pxor`, `punpck*`, `pcmpeq*`,
+  `pcmpgt*`, `pavg*`, `pmullw`, `pmuludq`, `pminub`, `pmaxub`, `psadbw`,
+  `movdqa`, `movdqu`), packed shifts, SSSE3/SSE4.1 (`pshufb`, `palignr`,
+  `pshufd/hw/lw`), SHA (`sha256rnds2`, `sha256msg1/2`), BMI2 (`rorx`),
+  `bswap`, AVX/AVX2 three-operand and `ymm` forms with GAS-compatible
+  2-/3-byte VEX selection, and an EVEX subset (`vprord`, `vprold`,
+  `vpternlogd`, `vpermi2d`).
+- Fixed `.octa a, b` emitting only its first value (corrupted AVX2
+  shuffle masks and produced wrong SHA-256 digests), and added GAS
+  operator precedence/parenthesised displacements (`K256+32*4(%rip)`,
+  `(\i-32)*4(%rax)`).
+- Kernel SHA-256/BLAKE2s objects now assemble byte-identically to GNU as
+  (instruction streams and `.rodata`), apart from alignment NOP fill and
+  branch-size policy.
+
+### Patch reduction
+
+- Linux 7.4-rc7: kernel compatibility patch **9 → 6 files** (the
+  `lib/crypto/{sha256.c,Makefile,blake2s.c}` fallbacks are gone).
+- Linux 6.12.122: remains 6 files.
+- Remaining: `u128`/`__int128`, parameter asm immediates needing
+  inlining/constant propagation, `_static_cpu_has`/alternative runtime
+  fallbacks, `get_user`/`put_user` asm-goto forms.
+
+### Tests and verification
+
+- Self-tests: **107 passed, 0 failed** (was 103). New assembler tests pin
+  GNU-as byte encodings, execute SIMD instructions against C references,
+  and verify kernel SHA-256/BLAKE2s digests.
+- cproc golden suite: **201/201**.
+- Both kernels build/boot (`CPROC_BOOT: RESULT OK`); 7.4-rc7 has 1,644
+  objtool warnings, 11 modpost warnings, 0 compiler warnings; `AS=45`
+  (the five SIMD objects now build). musl, BusyBox, and full system boot
+  remain green, including ad-hoc QEMU runs with Skylake/Cascadelake CPU
+  models.
+- `VERSION` and tool strings bumped to `0.3.2`.
+
 ## 0.3.1 — 2026-12-17
 
 Compiler hardening: the kernel compatibility patches shrink from 8 to 6

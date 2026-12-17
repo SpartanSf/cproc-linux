@@ -4,6 +4,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <stdarg.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -247,9 +248,20 @@ static size_t            nllbl = 0, cap_llbl = 0;
 static struct local_lbl *llbls2 = NULL;
 static size_t            nllbl2 = 0, cap_llbl2 = 0;
 
-static void die_line(const char *msg)
+_Noreturn static void die_line(const char *msg)
 {
     fprintf(stderr, "as:%d: %s\n", cur_line, msg);
+    exit(1);
+}
+
+_Noreturn static void die_linef(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(stderr, "as:%d: ", cur_line);
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    va_end(ap);
     exit(1);
 }
 
@@ -539,7 +551,7 @@ struct reg_info {
     uint8_t     id;     /* 0..15 */
     enum reg_sz sz;
     int         high8;  /* ah,ch,dh,bh */
-    int         is_xmm; /* xmm0..15 (SSE); encoded via legacy SSE, not GP */
+    int         is_xmm; /* xmm/ymm vector register, not a GP register */
 };
 
 static const struct reg_info reg_table[] = {
@@ -562,21 +574,31 @@ static const struct reg_info reg_table[] = {
     {"r12",12,RSZ_64,0,0},{"r13",13,RSZ_64,0,0},{"r14",14,RSZ_64,0,0},{"r15",15,RSZ_64,0,0},
     /* SSE vector registers (QBE amd64 backend).  sz is nominal: SSE
        operand size comes from the mnemonic prefix (66/F2/F3), not from
-       this field.  ymm0..15 are deliberately absent: parse_reg_tok
-       rejects them loudly (no VEX support) instead of mis-encoding. */
+       this field.  ymm registers carry vec_l = 1 and are only accepted
+       by the VEX/EVEX encoders; legacy-encoded instructions reject them
+       instead of silently dropping the upper half. */
     {"xmm0",0,RSZ_64,0,1},{"xmm1",1,RSZ_64,0,1},{"xmm2",2,RSZ_64,0,1},
     {"xmm3",3,RSZ_64,0,1},{"xmm4",4,RSZ_64,0,1},{"xmm5",5,RSZ_64,0,1},
     {"xmm6",6,RSZ_64,0,1},{"xmm7",7,RSZ_64,0,1},{"xmm8",8,RSZ_64,0,1},
     {"xmm9",9,RSZ_64,0,1},{"xmm10",10,RSZ_64,0,1},{"xmm11",11,RSZ_64,0,1},
     {"xmm12",12,RSZ_64,0,1},{"xmm13",13,RSZ_64,0,1},{"xmm14",14,RSZ_64,0,1},
     {"xmm15",15,RSZ_64,0,1},
+    /* ymm registers share the xmm encoding slots (VEX.L selects the
+       width); lookup_reg marks them through the name's first letter. */
+    {"ymm0",0,RSZ_64,0,1},{"ymm1",1,RSZ_64,0,1},{"ymm2",2,RSZ_64,0,1},
+    {"ymm3",3,RSZ_64,0,1},{"ymm4",4,RSZ_64,0,1},{"ymm5",5,RSZ_64,0,1},
+    {"ymm6",6,RSZ_64,0,1},{"ymm7",7,RSZ_64,0,1},{"ymm8",8,RSZ_64,0,1},
+    {"ymm9",9,RSZ_64,0,1},{"ymm10",10,RSZ_64,0,1},{"ymm11",11,RSZ_64,0,1},
+    {"ymm12",12,RSZ_64,0,1},{"ymm13",13,RSZ_64,0,1},{"ymm14",14,RSZ_64,0,1},
+    {"ymm15",15,RSZ_64,0,1},
     {NULL,0,RSZ_NONE,0,0}
 };
 
 static int lookup_reg(const char *s, int *out_id, enum reg_sz *out_sz,
-                      int *out_rip, int *out_xmm)
+                      int *out_rip, int *out_xmm, int *out_vec_l)
 {
     *out_xmm = 0;
+    if (out_vec_l != NULL) *out_vec_l = 0;
     if (strcmp(s, "rip") == 0) {
         *out_id  = 0;
         *out_sz  = RSZ_64;
@@ -589,6 +611,10 @@ static int lookup_reg(const char *s, int *out_id, enum reg_sz *out_sz,
             *out_id  = reg_table[i].id;
             *out_sz  = reg_table[i].sz;
             *out_xmm = reg_table[i].is_xmm;
+            /* ymmN is the 256-bit view of vector register N. */
+            if (out_vec_l != NULL)
+                *out_vec_l = reg_table[i].is_xmm &&
+                             reg_table[i].name[0] == 'y';
             return 1;
         }
     }
@@ -623,6 +649,7 @@ struct operand {
     int             special_num;
     int             reg;
     int             is_xmm;
+    int             vec_l;    /* xmm operand: 0 = 128-bit, 1 = 256-bit */
     enum reg_sz     reg_sz;
     struct expr_val expr;
     int             has_base;
@@ -856,7 +883,17 @@ static int parse_expr_term(const char **pp, struct expr_val *ev)
             return 1;
         }
         char *endp = NULL;
-        uint64_t uv = (uint64_t)strtoull(p, &endp, 0);
+        uint64_t uv;
+        if (p[0] == '0' && (p[1] == 'b' || p[1] == 'B') &&
+            (p[2] == '0' || p[2] == '1')) {
+            /* GAS binary literal (the kernel's pshufd/vpshufd masks). */
+            const char *bp = p + 2;
+            uv = 0;
+            while (*bp == '0' || *bp == '1') uv = (uv << 1) | (uint64_t)(*bp++ - '0');
+            endp = (char *)bp;
+        } else {
+            uv = (uint64_t)strtoull(p, &endp, 0);
+        }
         /* C integer suffixes (U, UL, ULL, L...) in kernel immediates */
         while (*endp == 'u' || *endp == 'U' || *endp == 'l' || *endp == 'L')
             endp++;
@@ -952,67 +989,98 @@ static int parse_expr_term(const char **pp, struct expr_val *ev)
     return 0;
 }
 
-static int expr_parse_add(const char **pp, struct expr_val *ev)
+/* Applies one symbol-free binary operator; resolves a same-section
+   symbol difference (e.g. (. - base)/40) first. */
+static void expr_apply_op(struct expr_val *ev, char opc, struct expr_val *rhs)
+{
+    int64_t tmpdiff = 0;
+    if (ev->has_sym2 && expr_try_resolve_diff(ev, &tmpdiff)) {
+        memset(ev, 0, sizeof(*ev));
+        ev->num = tmpdiff;
+    }
+    if (rhs->has_sym2 && expr_try_resolve_diff(rhs, &tmpdiff)) {
+        memset(rhs, 0, sizeof(*rhs));
+        rhs->num = tmpdiff;
+    }
+    /* bitwise / arithmetic: numeric operands only */
+    if (ev->has_sym || ev->has_sym2 || ev->is_local_ref || ev->is_local_ref2 ||
+        rhs->has_sym || rhs->has_sym2 || rhs->is_local_ref || rhs->is_local_ref2) {
+        die_line("unsupported expression operator on symbol");
+    }
+    switch (opc) {
+    case '|': ev->num |= rhs->num; break;
+    case '&': ev->num &= rhs->num; break;
+    case '^': ev->num ^= rhs->num; break;
+    case '*': ev->num *= rhs->num; break;
+    case '/': {
+        if (rhs->num == 0) die_line("division by zero in expression");
+        int64_t rem = 0;
+        ev->num = i64_divmod(ev->num, rhs->num, &rem);
+        break;
+    }
+    case '%': {
+        if (rhs->num == 0) die_line("division by zero in expression");
+        int64_t rem = 0;
+        (void)i64_divmod(ev->num, rhs->num, &rem);
+        ev->num = rem;
+        break;
+    }
+    case '<': ev->num <<= rhs->num; break;
+    case '>': ev->num >>= rhs->num; break;
+    default: break;
+    }
+}
+
+static int expr_is_mul_op(char opc, const char *p)
+{
+    if (opc == '*' || opc == '/' || opc == '%') return 1;
+    if ((opc == '<' || opc == '>') && p[1] == opc) return 2;
+    return 0;
+}
+
+/* Multiplicative/shift level: binds tighter than + and -, as in GAS
+   (`K256+32*4` is K256+128, not (K256+32)*4). */
+static int expr_parse_mul(const char **pp, struct expr_val *ev)
 {
     if (!parse_expr_term(pp, ev)) return 0;
     const char *p = *pp;
     for (;;) {
         while (*p == ' ' || *p == '\t') p++;
         char opc = *p;
-        if (opc != '+' && opc != '-' && opc != '|' && opc != '&' &&
-            opc != '^' && opc != '*' && opc != '/' && opc != '%' &&
-            opc != '<' && opc != '>') {
-            break;
-        }
-        if ((opc == '<' || opc == '>') && p[1] != opc) break;
+        int kind = expr_is_mul_op(opc, p);
+        if (kind == 0) break;
         p++;
-        if (opc == '<' || opc == '>') p++;
+        if (kind == 2) p++;
         struct expr_val rhs;
         memset(&rhs, 0, sizeof(rhs));
         const char *rp = p;
         if (!parse_expr_term(&rp, &rhs)) break;
         p = rp;
+        expr_apply_op(ev, opc, &rhs);
+    }
+    *pp = p;
+    return 1;
+}
+
+static int expr_parse_add(const char **pp, struct expr_val *ev)
+{
+    if (!expr_parse_mul(pp, ev)) return 0;
+    const char *p = *pp;
+    for (;;) {
+        while (*p == ' ' || *p == '\t') p++;
+        char opc = *p;
+        if (opc != '+' && opc != '-' && opc != '|' && opc != '&' && opc != '^')
+            break;
+        p++;
+        struct expr_val rhs;
+        memset(&rhs, 0, sizeof(rhs));
+        const char *rp = p;
+        if (!expr_parse_mul(&rp, &rhs)) break;
+        p = rp;
         if (opc == '+' || opc == '-') {
             expr_combine(ev, opc == '+' ? 1 : -1, &rhs);
         } else {
-            /* Resolve a same-section symbol difference (e.g. (. - base)/40)
-               before applying an arithmetic/bitwise operator. */
-            int64_t tmpdiff = 0;
-            if (ev->has_sym2 && expr_try_resolve_diff(ev, &tmpdiff)) {
-                memset(ev, 0, sizeof(*ev));
-                ev->num = tmpdiff;
-            }
-            if (rhs.has_sym2 && expr_try_resolve_diff(&rhs, &tmpdiff)) {
-                memset(&rhs, 0, sizeof(rhs));
-                rhs.num = tmpdiff;
-            }
-            /* bitwise / arithmetic: numeric operands only */
-            if (ev->has_sym || ev->has_sym2 || ev->is_local_ref || ev->is_local_ref2 ||
-                rhs.has_sym || rhs.has_sym2 || rhs.is_local_ref || rhs.is_local_ref2) {
-                die_line("unsupported expression operator on symbol");
-            }
-            switch (opc) {
-            case '|': ev->num |= rhs.num; break;
-            case '&': ev->num &= rhs.num; break;
-            case '^': ev->num ^= rhs.num; break;
-            case '*': ev->num *= rhs.num; break;
-            case '/': {
-                if (rhs.num == 0) die_line("division by zero in expression");
-                int64_t rem = 0;
-                ev->num = i64_divmod(ev->num, rhs.num, &rem);
-                break;
-            }
-            case '%': {
-                if (rhs.num == 0) die_line("division by zero in expression");
-                int64_t rem = 0;
-                (void)i64_divmod(ev->num, rhs.num, &rem);
-                ev->num = rem;
-                break;
-            }
-            case '<': ev->num <<= rhs.num; break;
-            case '>': ev->num >>= rhs.num; break;
-            default: break;
-            }
+            expr_apply_op(ev, opc, &rhs);
         }
     }
     *pp = p;
@@ -1684,7 +1752,7 @@ static int64_t resolve_local_ref(const struct expr_val *ev, int *out_sec, uint64
 }
 
 static int parse_reg_tok(const char **pp, int *id, enum reg_sz *sz,
-                         int *is_rip, int *is_xmm)
+                         int *is_rip, int *is_xmm, int *vec_l)
 {
     const char *p = *pp;
     if (*p != '%') return 0;
@@ -1696,20 +1764,17 @@ static int parse_reg_tok(const char **pp, int *id, enum reg_sz *sz,
         buf[i++] = (char)tolower((unsigned char)*p++);
     }
     buf[i] = '\0';
-    if (strncmp(buf, "ymm", 3) == 0 && isdigit((unsigned char)buf[3])) {
-        die_line("ymm registers unsupported (no VEX encoding in Zehnix as); QBE amd64 backend never emits ymm");
-    }
-    if (!lookup_reg(buf, id, sz, is_rip, is_xmm)) return 0;
+    if (!lookup_reg(buf, id, sz, is_rip, is_xmm, vec_l)) return 0;
     *pp = p;
     return 1;
 }
 
 static int parse_any_reg(const char **pp, int *id, enum reg_sz *sz,
-                         int *is_rip, int *is_xmm)
+                         int *is_rip, int *is_xmm, int *vec_l)
 {
     const char *p = *pp;
     if (*p == '%') {
-        return parse_reg_tok(pp, id, sz, is_rip, is_xmm);
+        return parse_reg_tok(pp, id, sz, is_rip, is_xmm, vec_l);
     }
     if (!(isalpha((unsigned char)*p) || *p == '_' || *p == '.')) return 0;
     const char *st = p;
@@ -1719,7 +1784,7 @@ static int parse_any_reg(const char **pp, int *id, enum reg_sz *sz,
         if (equates[i].is_reg && strlen(equates[i].name) == nl &&
             strncmp(equates[i].name, st, nl) == 0) {
             const char *rp = equates[i].reg ? equates[i].reg : "%rax";
-            int ok = parse_reg_tok(&rp, id, sz, is_rip, is_xmm);
+            int ok = parse_reg_tok(&rp, id, sz, is_rip, is_xmm, vec_l);
             if (!ok) return 0;
             *pp = p;
             return 1;
@@ -1750,15 +1815,16 @@ static void parse_operand(const char *str, struct operand *op)
     }
 
     if (!(*p == '%')) {
-        int aid = 0, arip = 0, axmm = 0;
+        int aid = 0, arip = 0, axmm = 0, avl = 0;
         enum reg_sz asz = RSZ_NONE;
         const char *ap = p;
-        if (parse_any_reg(&ap, &aid, &asz, &arip, &axmm) && !arip) {
+        if (parse_any_reg(&ap, &aid, &asz, &arip, &axmm, &avl) && !arip) {
             while (*ap == ' ' || *ap == '\t') ap++;
             if (*ap == '\0') {
                 op->kind = OP_REG;
                 op->reg = aid;
                 op->is_xmm = axmm;
+                op->vec_l = avl;
                 op->reg_sz = asz;
                 return;
             }
@@ -1840,13 +1906,14 @@ static void parse_operand(const char *str, struct operand *op)
         if (matched) return;
         int id = 0, is_rip = 0;
         enum reg_sz sz = RSZ_NONE;
-        int is_xmm = 0;
-        if (!parse_reg_tok(&p, &id, &sz, &is_rip, &is_xmm) || is_rip) {
+        int is_xmm = 0, vec_l = 0;
+        if (!parse_reg_tok(&p, &id, &sz, &is_rip, &is_xmm, &vec_l) || is_rip) {
             die_line("bad register operand");
         }
         op->kind   = OP_REG;
         op->reg    = id;
         op->is_xmm = is_xmm;
+        op->vec_l  = vec_l;
         op->reg_sz = sz;
         return;
     }
@@ -1868,11 +1935,24 @@ static void parse_operand(const char *str, struct operand *op)
             }
         }
         if (!has_reg_or_comma) {
-            p++;
+            /* A register equate may name the base without a `%`, as in
+               `movdqa (TBL), %xmm9` where TBL = %r12; such a group is a
+               base register, not a displacement. */
+            const char *rp = p + 1;
+            int rid = 0, rrip = 0, rxmm = 0, rvl = 0;
+            enum reg_sz rsz = RSZ_NONE;
+            while (*rp == ' ' || *rp == '\t') rp++;
+            if (parse_any_reg(&rp, &rid, &rsz, &rrip, &rxmm, &rvl)) {
+                while (*rp == ' ' || *rp == '\t') rp++;
+                if (*rp == ')' || *rp == ',') has_reg_or_comma = 1;
+            }
+        }
+        if (!has_reg_or_comma) {
+            /* A parenthesised displacement may be followed by further
+               arithmetic before the base register, as in the kernel's
+               `(\i-32)*4(%rax)`; parse_expr() consumes the whole
+               displacement expression, parens and all. */
             if (!parse_expr(&p, &op->expr)) { fprintf(stderr, "as:%d: bad memory operand '%s'\n", cur_line, str); exit(1); };
-            while (*p == ' ' || *p == '\t') p++;
-            if (*p != ')') die_line("expected ')' in memory operand");
-            p++;
             while (*p == ' ' || *p == '\t') p++;
             if (*p != '(') return;
             /* fall through to base/index parsing below, with the
@@ -1882,7 +1962,7 @@ static void parse_operand(const char *str, struct operand *op)
             {
                 int id = 0, is_rip = 0, is_xmm = 0;
                 enum reg_sz sz = RSZ_NONE;
-                if (parse_any_reg(&p, &id, &sz, &is_rip, &is_xmm) && !is_xmm) {
+                if (parse_any_reg(&p, &id, &sz, &is_rip, &is_xmm, NULL) && !is_xmm) {
                     op->has_base = 1;
                     op->base_reg = id;
                     op->base_sz = sz;
@@ -1896,7 +1976,7 @@ static void parse_operand(const char *str, struct operand *op)
                 {
                     int id = 0, is_rip = 0, is_xmm = 0;
                     enum reg_sz sz = RSZ_NONE;
-                    if (parse_any_reg(&p, &id, &sz, &is_rip, &is_xmm) && !is_rip && !is_xmm) {
+                    if (parse_any_reg(&p, &id, &sz, &is_rip, &is_xmm, NULL) && !is_rip && !is_xmm) {
                         op->has_index = 1;
                         op->index_reg = id;
                         op->index_sz = sz;
@@ -1926,7 +2006,7 @@ static void parse_operand(const char *str, struct operand *op)
         {
             int id = 0, is_rip = 0, is_xmm = 0;
             enum reg_sz sz = RSZ_NONE;
-            if (parse_any_reg(&p, &id, &sz, &is_rip, &is_xmm) && !is_xmm) {
+            if (parse_any_reg(&p, &id, &sz, &is_rip, &is_xmm, NULL) && !is_xmm) {
                 op->has_base = 1;
                 op->base_reg = id;
                 op->base_sz = sz;
@@ -1940,7 +2020,7 @@ static void parse_operand(const char *str, struct operand *op)
             {
                 int id = 0, is_rip = 0, is_xmm = 0;
                 enum reg_sz sz = RSZ_NONE;
-                if (parse_any_reg(&p, &id, &sz, &is_rip, &is_xmm) && !is_rip && !is_xmm) {
+                if (parse_any_reg(&p, &id, &sz, &is_rip, &is_xmm, NULL) && !is_rip && !is_xmm) {
                     op->has_index = 1;
                     op->index_reg = id;
                     op->index_sz = sz;
@@ -2026,6 +2106,11 @@ static void emit_rex_if_needed(int w, int r, int x, int b, int force_rex)
         emit_byte(rex);
     }
 }
+
+/* Force a 32-bit displacement in the next ModRM.  EVEX compresses disp8
+   by the tuple element size, which emit_modrm_op() does not model, so
+   EVEX memory operands use a plain disp32 (always valid, 3 bytes longer). */
+static int vec_force_disp32 = 0;
 
 static uint8_t sib_scale_bits(int scale)
 {
@@ -2203,6 +2288,7 @@ static void emit_modrm_op(uint8_t reg_field, const struct operand *rm, int imm_f
         disp_sz = 4;
     } else if (rm->expr.has_sym || rm->expr.has_sym2 ||
                rm->expr.is_local_ref || rm->expr.is_local_ref2 ||
+               vec_force_disp32 ||
                rm->expr.num < -128 || rm->expr.num > 127) {
         mod = 2;
         disp_sz = 4;
@@ -2286,21 +2372,46 @@ static enum reg_sz infer_sz(char suffix, const struct operand *a, const struct o
 }
 
 /* -------------------------------------------------------------------------
- * SSE (legacy encoding, no VEX) for the QBE amd64 backend.
+ * SSE/SSE2/SSSE3/SSE4.1, AVX/AVX2 (VEX), AVX-512VL (EVEX) and BMI2.
  *
- * QBE emits only xmm0..15 scalar/packed moves and arithmetic (see the
- * corpus audit in the commit/notes): movaps/movups/movapd/movupd,
- * movss/movsd, add/sub/mul/div{ss,sd}, min/max{ss,sd}, xorps/xorpd,
- * pxor, andps/andpd, orps/orpd, ucomiss/ucomisd, comiss/comisd,
- * cvtss2sd, cvtsd2ss, cvtsi2{ss,sd}, cvtt{ss,sd}2si{l,q} and
- * cvt{ss,sd}2si{l,q}, plus movd/movq GP<->xmm moves.  Operand order is
- * AT&T (src, dst); the xmm destination is the ModRM REG field for the
- * load-like forms.  Prefixes: none=packed single, 66=packed double /
- * integer SSE, F2=double scalar, F3=single scalar.  ymm registers are
- * rejected in parse_reg_tok; anything xmm-shaped outside the tables
- * below dies loudly in handle_sse() rather than falling through to a
- * GP encoder that would silently mis-encode it.
+ * Two groups of instructions live here:
+ *
+ *  1. The QBE amd64 backend's xmm set, emitted for ordinary C code:
+ *     movaps/movups/movapd/movupd, movss/movsd, add/sub/mul/div{ss,sd},
+ *     min/max{ss,sd}, xorps/xorpd, andps/andpd, orps/orpd, ucomiss/ucomisd,
+ *     comiss/comisd, cvtss2sd, cvtsd2ss, cvtsi2{ss,sd},
+ *     cvtt/cvt{ss,sd}2si{l,q} and movd/movq GP<->xmm moves.
+ *
+ *  2. The x86 kernel's SIMD primitives (arch/x86/crypto and lib/crypto
+ *     `.S` files), which need the SSE2 packed-integer ALU, the
+ *     SSSE3/SSE4.1 shuffles, the SHA extensions, AVX/AVX2 ymm forms
+ *     (VEX), BMI2 rorx, and the AVX-512VL forms used by blake2s-core.S
+ *     (EVEX: vprord/vprold, vpternlogd, vpermi2d).
+ *
+ * Operand order is AT&T (src, dst).  Legacy encodings put the destination
+ * in the ModRM REG field for load-like forms.  VEX/EVEX three-operand
+ * forms are written (src2, src1, dst): src1 travels in the (inverted)
+ * vvvv field, src2 is the ModRM r/m operand, dst is ModRM REG -- except
+ * for the shift/rotate group opcodes (VEX 0F 71/72/73, EVEX vprord/vprold
+ * 0F 72), where ModRM REG is the opcode extension and the destination
+ * travels in vvvv.  Prefixes: none = packed single, 66 = packed double /
+ * integer SSE, F2 = double scalar, F3 = single scalar; the same values are
+ * reused as the VEX/EVEX `pp` field.
+ *
+ * ymm registers (vec_l = 1) are only accepted by the VEX/EVEX paths: the
+ * legacy paths reject them rather than silently dropping the upper half.
  * ------------------------------------------------------------------------- */
+
+enum { VPFX_NONE = 0, VPFX_66 = 1, VPFX_F3 = 2, VPFX_F2 = 3 };
+enum { VMAP_0F = 1, VMAP_0F38 = 2, VMAP_0F3A = 3 };
+
+static int vec_pfx_byte(int pfx)
+{
+    if (pfx == VPFX_66) return 0x66;
+    if (pfx == VPFX_F3) return 0xF3;
+    if (pfx == VPFX_F2) return 0xF2;
+    return 0;
+}
 
 static void emit_sse_rex(int w, int regf, const struct operand *rm)
 {
@@ -2316,7 +2427,23 @@ static void sse_check32(int id)
     if (x86_mode() != 64 && id > 7) die_line("xmm8..15 require 64-bit mode");
 }
 
-/* prefix, [REX], 0F opc, ModRM(regf, rm) -- xmm/GP dst in REG field. */
+/* Legacy encoding: [66/F2/F3] [67] [REX] 0F [38|3A] opc ModRM [imm] */
+static void sse_emit(int pfx, int map, uint8_t opc, int regf,
+                     const struct operand *rm, int imm_follow)
+{
+    int pb = vec_pfx_byte(pfx);
+    sse_check32(regf);
+    if (rm->kind == OP_REG) sse_check32(rm->reg);
+    if (pb != 0) emit_byte((uint8_t)pb);
+    if (mem_needs_addr_prefix(rm)) emit_byte(0x67U);
+    emit_sse_rex(0, regf, rm);
+    emit_byte(0x0FU);
+    if (map == VMAP_0F38) emit_byte(0x38U);
+    else if (map == VMAP_0F3A) emit_byte(0x3AU);
+    emit_byte(opc);
+    emit_modrm_op((uint8_t)regf, rm, imm_follow);
+}
+
 static void sse_ld(int prefix, int w, uint8_t opc, const struct operand *src, int regf)
 {
     sse_check32(regf);
@@ -2329,6 +2456,468 @@ static void sse_ld(int prefix, int w, uint8_t opc, const struct operand *src, in
     emit_modrm_op((uint8_t)regf, src, 0);
 }
 
+/* VEX encoding: [67] C5/C4 <prefix> opc ModRM [imm].
+   map is VMAP_*; pfx is the VPFX_* value used as the pp field; l is the
+   vector length (0 = 128/ xmm, 1 = 256/ ymm); vvvv is the src1 register
+   (0xF when the form reserves vvvv). */
+static void vex_emit(int pfx, int map, int w, int l, int vvvv, int regf,
+                     const struct operand *rm, uint8_t opc, int imm_follow)
+{
+    sse_check32(regf);
+    if (rm->kind == OP_REG) sse_check32(rm->reg);
+    int r = (regf >> 3) & 1;
+    int x = (rm->kind == OP_MEM && rm->has_index) ? (rm->index_reg >> 3) & 1 : 0;
+    int b = (rm->kind == OP_REG) ? (rm->reg >> 3) & 1 :
+            (rm->kind == OP_MEM && rm->has_base && !rm->is_rip)
+                ? (rm->base_reg >> 3) & 1 : 0;
+    if (mem_needs_addr_prefix(rm)) emit_byte(0x67U);
+    if (map == VMAP_0F && !x && !b && !w) {
+        emit_byte(0xC5U);
+        emit_byte((uint8_t)(((r ^ 1) << 7) | ((~vvvv & 0xF) << 3) |
+                            (l << 2) | pfx));
+    } else {
+        emit_byte(0xC4U);
+        emit_byte((uint8_t)(((r ^ 1) << 7) | ((x ^ 1) << 6) |
+                            ((b ^ 1) << 5) | map));
+        emit_byte((uint8_t)((w << 7) | ((~vvvv & 0xF) << 3) |
+                            (l << 2) | pfx));
+    }
+    emit_byte(opc);
+    emit_modrm_op((uint8_t)regf, rm, imm_follow);
+}
+
+/* EVEX encoding: 62 P0 P1 P2 opc ModRM [imm].  Only register-source and
+   register-destination forms are used by the kernel's AVX-512 code, so
+   memory operands are encoded with a plain disp32 (see vec_force_disp32). */
+static void evex_emit(int pfx, int map, int w, int l, int vvvv, int regf,
+                      const struct operand *rm, uint8_t opc, int imm_follow)
+{
+    sse_check32(regf);
+    if (rm->kind == OP_REG) sse_check32(rm->reg);
+    if (rm->kind == OP_MEM && rm->has_index && rm->index_reg > 15)
+        die_line("EVEX index register out of range");
+    int r = (regf >> 3) & 1, rp = (regf >> 4) & 1;
+    int x = (rm->kind == OP_MEM && rm->has_index) ? (rm->index_reg >> 3) & 1 :
+            (rm->kind == OP_REG) ? (rm->reg >> 4) & 1 : 0;
+    int b = (rm->kind == OP_REG) ? (rm->reg >> 3) & 1 :
+            (rm->kind == OP_MEM && rm->has_base && !rm->is_rip)
+                ? (rm->base_reg >> 3) & 1 : 0;
+    if (mem_needs_addr_prefix(rm)) emit_byte(0x67U);
+    emit_byte(0x62U);
+    emit_byte((uint8_t)(((r ^ 1) << 7) | ((x ^ 1) << 6) | ((b ^ 1) << 5) |
+                        ((rp ^ 1) << 4) | map));
+    emit_byte((uint8_t)((w << 7) | ((~vvvv & 0xF) << 3) | 0x04U | pfx));
+    emit_byte((uint8_t)(((l & 3) << 5) | (((~vvvv >> 4) & 1) << 3)));
+    emit_byte(opc);
+    if (rm->kind == OP_MEM) vec_force_disp32 = 1;
+    emit_modrm_op((uint8_t)regf, rm, imm_follow);
+    vec_force_disp32 = 0;
+}
+
+/* Instruction table entry.  aux is the store opcode for VF_MOV and the
+   ModRM /ext for the VF_SHF group forms; imm marks a trailing imm8. */
+struct vec_op {
+    const char *mn;
+    uint8_t pfx;
+    uint8_t map;
+    uint8_t opc;
+    uint8_t aux;
+    uint8_t form;
+    uint8_t imm;
+    uint8_t evex;
+};
+
+enum {
+    VF_MOV = 1,  /* (rm, reg) load / (reg, mem) store */
+    VF_LD,       /* (rm, reg) */
+    VF_LDI,      /* (imm, rm, reg) */
+    VF_NDS,      /* (rm, vvvv, reg) [+imm first] */
+    VF_SHF,      /* (imm, rm, dst) with dst in vvvv, ModRM /= aux */
+    VF_EXTV,     /* (imm, ymm src, xmm/mem dst) */
+    VF_RORX,     /* (imm, rm, GP reg) */
+    VF_ZERO,     /* no operands */
+    VF_VD        /* vmovd/vmovq GP/mem <-> vector */
+};
+
+struct shift_op {
+    const char *mn;
+    uint8_t grp;   /* 0F 71/72/73 group opcode */
+    uint8_t ext;   /* ModRM /ext of the immediate form */
+    uint8_t opc;   /* opcode of the variable-count form (0 = none) */
+};
+
+static const struct shift_op vec_shifts[] = {
+    {"psllw", 0x71, 6, 0xF1}, {"pslld", 0x72, 6, 0xF2},
+    {"psllq", 0x73, 6, 0xF3}, {"psrlw", 0x71, 2, 0xD1},
+    {"psrld", 0x72, 2, 0xD2}, {"psrlq", 0x73, 2, 0xD3},
+    {"psraw", 0x71, 4, 0xE1}, {"psrad", 0x72, 4, 0xE2},
+    {"pslldq", 0x73, 7, 0},   {"psrldq", 0x73, 3, 0},
+    {NULL, 0, 0, 0}
+};
+
+/* Legacy-encoded packed integer / SSSE3 / SHA instructions. */
+static const struct vec_op legacy_ops[] = {
+    {"movdqa", VPFX_66, VMAP_0F, 0x6F, 0x7F, VF_MOV, 0, 0},
+    {"movdqu", VPFX_F3, VMAP_0F, 0x6F, 0x7F, VF_MOV, 0, 0},
+    {"paddb", VPFX_66, VMAP_0F, 0xFC, 0, VF_LD, 0, 0},
+    {"paddw", VPFX_66, VMAP_0F, 0xFD, 0, VF_LD, 0, 0},
+    {"paddd", VPFX_66, VMAP_0F, 0xFE, 0, VF_LD, 0, 0},
+    {"paddq", VPFX_66, VMAP_0F, 0xD4, 0, VF_LD, 0, 0},
+    {"psubb", VPFX_66, VMAP_0F, 0xF8, 0, VF_LD, 0, 0},
+    {"psubw", VPFX_66, VMAP_0F, 0xF9, 0, VF_LD, 0, 0},
+    {"psubd", VPFX_66, VMAP_0F, 0xFA, 0, VF_LD, 0, 0},
+    {"psubq", VPFX_66, VMAP_0F, 0xFB, 0, VF_LD, 0, 0},
+    {"pand", VPFX_66, VMAP_0F, 0xDB, 0, VF_LD, 0, 0},
+    {"pandn", VPFX_66, VMAP_0F, 0xDF, 0, VF_LD, 0, 0},
+    {"por", VPFX_66, VMAP_0F, 0xEB, 0, VF_LD, 0, 0},
+    {"pxor", VPFX_66, VMAP_0F, 0xEF, 0, VF_LD, 0, 0},
+    {"punpcklbw", VPFX_66, VMAP_0F, 0x60, 0, VF_LD, 0, 0},
+    {"punpcklwd", VPFX_66, VMAP_0F, 0x61, 0, VF_LD, 0, 0},
+    {"punpckldq", VPFX_66, VMAP_0F, 0x62, 0, VF_LD, 0, 0},
+    {"punpcklqdq", VPFX_66, VMAP_0F, 0x6C, 0, VF_LD, 0, 0},
+    {"punpckhbw", VPFX_66, VMAP_0F, 0x68, 0, VF_LD, 0, 0},
+    {"punpckhwd", VPFX_66, VMAP_0F, 0x69, 0, VF_LD, 0, 0},
+    {"punpckhdq", VPFX_66, VMAP_0F, 0x6A, 0, VF_LD, 0, 0},
+    {"punpckhqdq", VPFX_66, VMAP_0F, 0x6D, 0, VF_LD, 0, 0},
+    {"pcmpeqb", VPFX_66, VMAP_0F, 0x74, 0, VF_LD, 0, 0},
+    {"pcmpeqw", VPFX_66, VMAP_0F, 0x75, 0, VF_LD, 0, 0},
+    {"pcmpeqd", VPFX_66, VMAP_0F, 0x76, 0, VF_LD, 0, 0},
+    {"pcmpgtb", VPFX_66, VMAP_0F, 0x64, 0, VF_LD, 0, 0},
+    {"pcmpgtw", VPFX_66, VMAP_0F, 0x65, 0, VF_LD, 0, 0},
+    {"pcmpgtd", VPFX_66, VMAP_0F, 0x66, 0, VF_LD, 0, 0},
+    {"pavgb", VPFX_66, VMAP_0F, 0xE0, 0, VF_LD, 0, 0},
+    {"pavgw", VPFX_66, VMAP_0F, 0xE3, 0, VF_LD, 0, 0},
+    {"pmullw", VPFX_66, VMAP_0F, 0xD5, 0, VF_LD, 0, 0},
+    {"pmuludq", VPFX_66, VMAP_0F, 0xF4, 0, VF_LD, 0, 0},
+    {"pminub", VPFX_66, VMAP_0F, 0xDA, 0, VF_LD, 0, 0},
+    {"pmaxub", VPFX_66, VMAP_0F, 0xDE, 0, VF_LD, 0, 0},
+    {"psadbw", VPFX_66, VMAP_0F, 0xF6, 0, VF_LD, 0, 0},
+    {"pshufb", VPFX_66, VMAP_0F38, 0x00, 0, VF_LD, 0, 0},
+    {"palignr", VPFX_66, VMAP_0F3A, 0x0F, 0, VF_LDI, 0, 0},
+    {"pshufd", VPFX_66, VMAP_0F, 0x70, 0, VF_LDI, 0, 0},
+    {"pshufhw", VPFX_F3, VMAP_0F, 0x70, 0, VF_LDI, 0, 0},
+    {"pshuflw", VPFX_F2, VMAP_0F, 0x70, 0, VF_LDI, 0, 0},
+    /* SHA extensions (Intel encoding has no mandatory prefix). */
+    {"sha256rnds2", VPFX_NONE, VMAP_0F38, 0xCB, 0, VF_LD, 0, 0},
+    {"sha256msg1", VPFX_NONE, VMAP_0F38, 0xCC, 0, VF_LD, 0, 0},
+    {"sha256msg2", VPFX_NONE, VMAP_0F38, 0xCD, 0, VF_LD, 0, 0},
+    {NULL, 0, 0, 0, 0, 0, 0, 0}
+};
+
+/* VEX/EVEX instructions (AVX, AVX2, BMI2, AVX-512VL). */
+static const struct vec_op avx_ops[] = {
+    {"vmovdqa", VPFX_66, VMAP_0F, 0x6F, 0x7F, VF_MOV, 0, 0},
+    {"vmovdqu", VPFX_F3, VMAP_0F, 0x6F, 0x7F, VF_MOV, 0, 0},
+    {"vmovaps", VPFX_NONE, VMAP_0F, 0x28, 0x29, VF_MOV, 0, 0},
+    {"vmovups", VPFX_NONE, VMAP_0F, 0x10, 0x11, VF_MOV, 0, 0},
+    {"vpaddb", VPFX_66, VMAP_0F, 0xFC, 0, VF_NDS, 0, 0},
+    {"vpaddw", VPFX_66, VMAP_0F, 0xFD, 0, VF_NDS, 0, 0},
+    {"vpaddd", VPFX_66, VMAP_0F, 0xFE, 0, VF_NDS, 0, 0},
+    {"vpaddq", VPFX_66, VMAP_0F, 0xD4, 0, VF_NDS, 0, 0},
+    {"vpsubb", VPFX_66, VMAP_0F, 0xF8, 0, VF_NDS, 0, 0},
+    {"vpsubw", VPFX_66, VMAP_0F, 0xF9, 0, VF_NDS, 0, 0},
+    {"vpsubd", VPFX_66, VMAP_0F, 0xFA, 0, VF_NDS, 0, 0},
+    {"vpsubq", VPFX_66, VMAP_0F, 0xFB, 0, VF_NDS, 0, 0},
+    {"vpand", VPFX_66, VMAP_0F, 0xDB, 0, VF_NDS, 0, 0},
+    {"vpandn", VPFX_66, VMAP_0F, 0xDF, 0, VF_NDS, 0, 0},
+    {"vpor", VPFX_66, VMAP_0F, 0xEB, 0, VF_NDS, 0, 0},
+    {"vpxor", VPFX_66, VMAP_0F, 0xEF, 0, VF_NDS, 0, 0},
+    {"vpunpckldq", VPFX_66, VMAP_0F, 0x62, 0, VF_NDS, 0, 0},
+    {"vpunpcklqdq", VPFX_66, VMAP_0F, 0x6C, 0, VF_NDS, 0, 0},
+    {"vpunpckhdq", VPFX_66, VMAP_0F, 0x6A, 0, VF_NDS, 0, 0},
+    {"vpunpckhqdq", VPFX_66, VMAP_0F, 0x6D, 0, VF_NDS, 0, 0},
+    {"vpshufb", VPFX_66, VMAP_0F38, 0x00, 0, VF_NDS, 0, 0},
+    {"vpshufd", VPFX_66, VMAP_0F, 0x70, 0, VF_LDI, 0, 0},
+    {"vpshufhw", VPFX_F3, VMAP_0F, 0x70, 0, VF_LDI, 0, 0},
+    {"vpshuflw", VPFX_F2, VMAP_0F, 0x70, 0, VF_LDI, 0, 0},
+    {"vpalignr", VPFX_66, VMAP_0F3A, 0x0F, 0, VF_NDS, 1, 0},
+    {"vperm2i128", VPFX_66, VMAP_0F3A, 0x46, 0, VF_NDS, 1, 0},
+    {"vperm2f128", VPFX_66, VMAP_0F3A, 0x06, 0, VF_NDS, 1, 0},
+    {"vextracti128", VPFX_66, VMAP_0F3A, 0x39, 0, VF_EXTV, 1, 0},
+    {"vextractf128", VPFX_66, VMAP_0F3A, 0x19, 0, VF_EXTV, 1, 0},
+    {"vpmovzxbd", VPFX_66, VMAP_0F38, 0x31, 0, VF_LD, 0, 0},
+    {"vpmovzxbw", VPFX_66, VMAP_0F38, 0x30, 0, VF_LD, 0, 0},
+    {"vzeroupper", VPFX_NONE, VMAP_0F, 0x77, 0, VF_ZERO, 0, 0},
+    {"rorx", VPFX_F2, VMAP_0F3A, 0xF0, 0, VF_RORX, 1, 0},
+    /* AVX-512VL (EVEX-only) forms used by lib/crypto/x86/blake2s-core.S. */
+    {"vprord", VPFX_66, VMAP_0F, 0x72, 0, VF_SHF, 1, 1},
+    {"vprold", VPFX_66, VMAP_0F, 0x72, 1, VF_SHF, 1, 1},
+    {"vpternlogd", VPFX_66, VMAP_0F3A, 0x25, 0, VF_NDS, 1, 1},
+    {"vpermi2d", VPFX_66, VMAP_0F38, 0x76, 0, VF_NDS, 0, 1},
+    {NULL, 0, 0, 0, 0, 0, 0, 0}
+};
+
+static const struct vec_op *vec_find(const struct vec_op *tab, const char *mn)
+{
+    for (int i = 0; tab[i].mn != NULL; i++)
+        if (strcmp(tab[i].mn, mn) == 0) return &tab[i];
+    return NULL;
+}
+
+static const struct shift_op *vec_shift_find(const char *mn)
+{
+    for (int i = 0; vec_shifts[i].mn != NULL; i++)
+        if (strcmp(vec_shifts[i].mn, mn) == 0) return &vec_shifts[i];
+    return NULL;
+}
+
+static int vec_reg(const struct operand *op)
+{
+    return op->kind == OP_REG && op->is_xmm;
+}
+
+static int vec_ymm(const struct operand *op)
+{
+    return vec_reg(op) && op->vec_l;
+}
+
+/* Requires that a vector register/memory source is not a GP register. */
+static int vec_src_ok(const char *mn, const struct operand *op)
+{
+    if (op->kind == OP_REG && !op->is_xmm)
+        die_linef("%s source must be a vector register or memory", mn);
+    if (op->kind == OP_IMM)
+        die_linef("%s immediate source is not encodable", mn);
+    return 1;
+}
+
+static void vec_same_l(const char *mn, int l, const struct operand *a,
+                       const struct operand *b)
+{
+    if (vec_reg(a) && a->vec_l != l)
+        die_linef("%s operands mix xmm and ymm sizes", mn);
+    if (vec_reg(b) && b->vec_l != l)
+        die_linef("%s operands mix xmm and ymm sizes", mn);
+}
+
+static int handle_vec(const char *mn, const struct operand *op, int nop)
+{
+    const struct vec_op *e;
+    const struct shift_op *sh;
+    /* rorx is a BMI2 instruction with a VEX encoding but no `v` prefix. */
+    int is_vex = mn[0] == 'v' || strcmp(mn, "rorx") == 0;
+
+    if (is_vex) {
+        if (strcmp(mn, "vmovd") == 0 || strcmp(mn, "vmovq") == 0) {
+            int is_q = mn[4] == 'q';
+            if (nop != 2)
+                die_linef("bad %s operand count", mn);
+            if (vec_reg(&op[1]) && op[0].kind != OP_IMM) {
+                /* GP/mem -> vector: VEX.128.66.0F.W? 6E (register source)
+                   or VEX.128.F3.0F.WIG 7E (vmovq memory source). */
+                if (op[0].kind != OP_REG && op[0].kind != OP_MEM)
+                    die_linef("%s source must be a GP register or memory", mn);
+                if (is_q && op[0].kind == OP_MEM)
+                    vex_emit(VPFX_F3, VMAP_0F, 0, 0, 0, op[1].reg,
+                             &op[0], 0x7E, 0);
+                else
+                    vex_emit(VPFX_66, VMAP_0F, is_q, 0, 0, op[1].reg,
+                             &op[0], 0x6E, 0);
+                return 1;
+            }
+            if (vec_reg(&op[0]) && (op[1].kind == OP_REG || op[1].kind == OP_MEM)) {
+                if (op[1].kind == OP_REG && op[1].is_xmm)
+                    die_linef("bad %s destination", mn);
+                if (is_q && op[1].kind == OP_MEM)
+                    vex_emit(VPFX_66, VMAP_0F, 0, 0, 0, op[0].reg,
+                             &op[1], 0xD6, 0);
+                else if (is_q)
+                    vex_emit(VPFX_66, VMAP_0F, 1, 0, 0, op[0].reg,
+                             &op[1], 0x7E, 0);
+                else
+                    vex_emit(VPFX_66, VMAP_0F, 0, 0, 0, op[0].reg,
+                             &op[1], 0x7E, 0);
+                return 1;
+            }
+            die_linef("unsupported %s operands", mn);
+        }
+        e = vec_find(avx_ops, mn);
+        if (e == NULL) {
+            sh = vec_shift_find(mn + 1);
+            if (sh == NULL) return 0;
+            if (nop != 3)
+                die_linef("bad %s operand count", mn);
+            if (!vec_reg(&op[2]))
+                die_linef("%s destination must be a vector register", mn);
+            if (vec_reg(&op[0]) && op[0].vec_l != op[2].vec_l)
+                die_linef("%s operands mix xmm and ymm sizes", mn);
+            if (vec_reg(&op[1]) && op[1].vec_l != op[2].vec_l)
+                die_linef("%s operands mix xmm and ymm sizes", mn);
+            if (op[0].kind == OP_IMM) {
+                /* vpsrld $n, src, dst: ModRM /= ext, vvvv = dst */
+                vex_emit(VPFX_66, VMAP_0F, 0, op[2].vec_l, op[2].reg,
+                         sh->ext, &op[1], sh->grp, 1);
+                emit_byte((uint8_t)op[0].expr.num);
+                return 1;
+            }
+            if (sh->opc == 0)
+                die_linef("%s needs an immediate count", mn);
+            if (!vec_reg(&op[1]))
+                die_linef("%s source must be a vector register", mn);
+            vec_src_ok(mn, &op[0]);
+            vex_emit(VPFX_66, VMAP_0F, 0, op[2].vec_l, op[1].reg,
+                     op[2].reg, &op[0], sh->opc, 0);
+            return 1;
+        }
+        switch (e->form) {
+        case VF_ZERO:
+            if (nop != 0) die_linef("bad %s operand count", mn);
+            emit_byte(0xC5U); emit_byte(0xF8U); emit_byte(0x77U);
+            return 1;
+        case VF_MOV: {
+            if (nop != 2) die_linef("bad %s operand count", mn);
+            if (vec_reg(&op[1])) {
+                vec_src_ok(mn, &op[0]);
+                if (vec_reg(&op[0]) && op[0].vec_l != op[1].vec_l)
+                    die_linef("%s operands mix xmm and ymm sizes", mn);
+                /* A reg-reg move has two encodings; prefer the one whose
+                   R/X/B bits keep the VEX prefix at two bytes (GAS does
+                   the same, so the bytes match GNU as). */
+                if (vec_reg(&op[0]) && op[0].reg >= 8 && op[1].reg < 8) {
+                    vex_emit(e->pfx, e->map, 0, op[0].vec_l, 0, op[0].reg,
+                             &op[1], e->aux, 0);
+                    return 1;
+                }
+                vex_emit(e->pfx, e->map, 0, op[1].vec_l, 0, op[1].reg,
+                         &op[0], e->opc, 0);
+                return 1;
+            }
+            if (vec_reg(&op[0]) && op[1].kind == OP_MEM) {
+                vex_emit(e->pfx, e->map, 0, op[0].vec_l, 0, op[0].reg,
+                         &op[1], e->aux, 0);
+                return 1;
+            }
+            die_linef("unsupported %s operands", mn);
+        }
+        case VF_LD:
+            if (nop != 2 || !vec_reg(&op[1]))
+                die_linef("%s destination must be a vector register", mn);
+            vec_src_ok(mn, &op[0]);
+            vex_emit(e->pfx, e->map, 0, op[1].vec_l, 0, op[1].reg,
+                     &op[0], e->opc, 0);
+            return 1;
+        case VF_LDI:
+            if (nop != 3 || op[0].kind != OP_IMM || !vec_reg(&op[2]))
+                die_linef("bad %s operands", mn);
+            vec_src_ok(mn, &op[1]);
+            vex_emit(e->pfx, e->map, 0, op[2].vec_l, 0, op[2].reg,
+                     &op[1], e->opc, 1);
+            emit_byte((uint8_t)op[0].expr.num);
+            return 1;
+        case VF_NDS: {
+            int b = e->imm ? 1 : 0;
+            if (nop != 3 + b) die_linef("bad %s operand count", mn);
+            if (b && op[0].kind != OP_IMM)
+                die_linef("%s needs an immediate operand", mn);
+            if (!vec_reg(&op[b + 2]))
+                die_linef("%s destination must be a vector register", mn);
+            if (!vec_reg(&op[b + 1]))
+                die_linef("%s src1 must be a vector register", mn);
+            vec_src_ok(mn, &op[b]);
+            vec_same_l(mn, op[b + 2].vec_l, &op[b + 1], &op[b]);
+            if (e->evex)
+                evex_emit(e->pfx, e->map, 0, op[b + 2].vec_l,
+                          op[b + 1].reg, op[b + 2].reg, &op[b], e->opc, b);
+            else
+                vex_emit(e->pfx, e->map, 0, op[b + 2].vec_l,
+                         op[b + 1].reg, op[b + 2].reg, &op[b], e->opc, b);
+            if (b) emit_byte((uint8_t)op[0].expr.num);
+            return 1;
+        }
+        case VF_SHF:
+            if (nop != 3 || op[0].kind != OP_IMM || !vec_reg(&op[2]))
+                die_linef("bad %s operands", mn);
+            vec_src_ok(mn, &op[1]);
+            if (vec_reg(&op[1]) && op[1].vec_l != op[2].vec_l)
+                die_linef("%s operands mix xmm and ymm sizes", mn);
+            evex_emit(e->pfx, e->map, 0, op[2].vec_l, op[2].reg, e->aux,
+                      &op[1], e->opc, 1);
+            emit_byte((uint8_t)op[0].expr.num);
+            return 1;
+        case VF_EXTV:
+            if (nop != 3 || op[0].kind != OP_IMM)
+                die_linef("bad %s operands", mn);
+            if (!vec_ymm(&op[1]))
+                die_linef("%s source must be a ymm register", mn);
+            if (op[2].kind == OP_REG && (!op[2].is_xmm || op[2].vec_l))
+                die_linef("%s destination must be an xmm register or memory", mn);
+            vex_emit(e->pfx, e->map, 0, 1, 0, op[1].reg, &op[2],
+                     e->opc, 1);
+            emit_byte((uint8_t)op[0].expr.num);
+            return 1;
+        case VF_RORX:
+            if (nop != 3 || op[0].kind != OP_IMM)
+                die_linef("bad %s operands", mn);
+            if (op[2].kind != OP_REG || op[2].is_xmm)
+                die_linef("%s destination must be a GP register", mn);
+            if (op[1].kind == OP_REG && op[1].is_xmm)
+                die_linef("%s source must be a GP register or memory", mn);
+            if (op[2].reg_sz != RSZ_32 && op[2].reg_sz != RSZ_64)
+                die_linef("%s destination must be a 32- or 64-bit register", mn);
+            vex_emit(e->pfx, e->map, op[2].reg_sz == RSZ_64 ? 1 : 0, 0,
+                     0, op[2].reg, &op[1], e->opc, 1);
+            emit_byte((uint8_t)op[0].expr.num);
+            return 1;
+        }
+        die_linef("unsupported %s operands", mn);
+    }
+
+    /* Legacy-encoded forms (no VEX prefix). */
+    sh = vec_shift_find(mn);
+    if (sh != NULL) {
+        if (nop != 2)
+            die_linef("bad %s operand count", mn);
+        if (!vec_reg(&op[1]))
+            die_linef("%s destination must be an xmm register", mn);
+        if (vec_ymm(&op[1]) || vec_ymm(&op[0]))
+            die_line("ymm operand needs a VEX instruction");
+        if (op[0].kind == OP_IMM) {
+            sse_emit(VPFX_66, VMAP_0F, sh->grp, sh->ext, &op[1], 1);
+            emit_byte((uint8_t)op[0].expr.num);
+            return 1;
+        }
+        if (sh->opc == 0)
+            die_linef("%s needs an immediate count", mn);
+        vec_src_ok(mn, &op[0]);
+        sse_emit(VPFX_66, VMAP_0F, sh->opc, op[1].reg, &op[0], 0);
+        return 1;
+    }
+    e = vec_find(legacy_ops, mn);
+    if (e == NULL) return 0;
+    if (vec_ymm(&op[0]) || vec_ymm(&op[1]) ||
+        (nop > 2 && vec_ymm(&op[2])))
+        die_line("ymm operand needs a VEX instruction");
+    switch (e->form) {
+    case VF_MOV:
+        if (nop != 2) die_linef("bad %s operand count", mn);
+        if (vec_reg(&op[1])) {
+            vec_src_ok(mn, &op[0]);
+            sse_emit(e->pfx, e->map, e->opc, op[1].reg, &op[0], 0);
+            return 1;
+        }
+        if (vec_reg(&op[0]) && op[1].kind == OP_MEM) {
+            sse_emit(e->pfx, e->map, e->aux, op[0].reg, &op[1], 0);
+            return 1;
+        }
+        die_linef("unsupported %s operands", mn);
+    case VF_LD:
+        if (nop != 2 || !vec_reg(&op[1]))
+            die_linef("%s destination must be an xmm register", mn);
+        vec_src_ok(mn, &op[0]);
+        sse_emit(e->pfx, e->map, e->opc, op[1].reg, &op[0], 0);
+        return 1;
+    case VF_LDI:
+        if (nop != 3 || op[0].kind != OP_IMM || !vec_reg(&op[2]))
+            die_linef("bad %s operands", mn);
+        vec_src_ok(mn, &op[1]);
+        sse_emit(e->pfx, e->map, e->opc, op[2].reg, &op[1], 1);
+        emit_byte((uint8_t)op[0].expr.num);
+        return 1;
+    }
+    die_linef("unsupported %s operands", mn);
+    return 0;
+}
+
 static int handle_sse(const char *mn, const struct operand *op, int nop)
 {
     int any_xmm = 0;
@@ -2336,6 +2925,11 @@ static int handle_sse(const char *mn, const struct operand *op, int nop)
         if (op[i].is_xmm) any_xmm = 1;
         if (op[i].kind == OP_REG && op[i].is_xmm) sse_check32(op[i].reg);
     }
+
+    /* Table-driven packed integer / SSSE3 / SSE4.1 / SHA / AVX / AVX-512
+       and shift families.  Checked before the xmm test because rorx is a
+       GP instruction carried in the VEX table. */
+    if (handle_vec(mn, op, nop)) return 1;
     if (!any_xmm) return 0;
 
     /* movd/movq GP <-> xmm */
@@ -2354,19 +2948,22 @@ static int handle_sse(const char *mn, const struct operand *op, int nop)
             return 1;
         }
         if (op[0].is_xmm && !op[1].is_xmm) {
-            /* xmm -> GP: 66 [REX.W] 0F 7E (reg field = GP dst) */
-            int w = is_q ? 1 : 0;
+            /* xmm -> GP/mem.  0F 7E keeps the xmm in the REG field; a
+               64-bit memory store uses the 0F D6 form (W=0), matching
+               GNU as. */
             if (!is_q && op[1].reg_sz == RSZ_64)
                 die_line("movd with a 64-bit GP destination (use movq)");
-            /* 0F 7E: REG field holds the xmm source, RM the GP dest. */
-            sse_ld(0x66, w, 0x7EU, &op[1], op[0].reg);
+            if (is_q && op[1].kind == OP_MEM) {
+                sse_ld(0x66, 0, 0xD6U, &op[1], op[0].reg);
+                return 1;
+            }
+            sse_ld(0x66, is_q ? 1 : 0, 0x7EU, &op[1], op[0].reg);
             return 1;
         }
         die_line("unsupported movd/movq SSE operand combination");
     }
 
-    if (nop != 2 && !(strcmp(mn, "pshufd") == 0 && nop == 3))
-        die_line("unsupported SSE operand count");
+    if (nop != 2) die_line("unsupported SSE operand count");
 
     /* Packed/scalar moves: load (dst xmm reg) vs store (src xmm reg). */
     {
@@ -2378,6 +2975,8 @@ static int handle_sse(const char *mn, const struct operand *op, int nop)
         };
         for (int i = 0; mv[i].n != NULL; i++) {
             if (strcmp(mn, mv[i].n) != 0) continue;
+            if (vec_ymm(&op[0]) || vec_ymm(&op[1]))
+                die_line("ymm operand needs a VEX instruction");
             if (op[1].kind == OP_REG && op[1].is_xmm) {
                 if (op[0].kind == OP_REG && !op[0].is_xmm)
                     die_line("SSE move source is a GP register");
@@ -2391,7 +2990,7 @@ static int handle_sse(const char *mn, const struct operand *op, int nop)
         }
     }
 
-    /* Scalar FP arithmetic and packed integer/logical ops (load-like). */
+    /* Scalar FP arithmetic and logical ops (load-like). */
     {
         static const struct { const char *n; int pfx; uint8_t opc; } ldops[] = {
             {"addss",0xF3,0x58},{"addsd",0xF2,0x58},
@@ -2403,7 +3002,6 @@ static int handle_sse(const char *mn, const struct operand *op, int nop)
             {"xorps",0,0x57},{"xorpd",0x66,0x57},
             {"andps",0,0x54},{"andpd",0x66,0x54},
             {"orps",0,0x56},{"orpd",0x66,0x56},
-            {"pxor",0x66,0xEF},
             {"ucomiss",0,0x2E},{"ucomisd",0x66,0x2E},
             {"comiss",0,0x2F},{"comisd",0x66,0x2F},
             {"cvtss2sd",0xF3,0x5A},{"cvtsd2ss",0xF2,0x5A},
@@ -2417,6 +3015,8 @@ static int handle_sse(const char *mn, const struct operand *op, int nop)
                 die_line("SSE arithmetic source is a GP register");
             if (op[0].kind == OP_IMM)
                 die_line("SSE arithmetic immediate source unsupported");
+            if (vec_ymm(&op[0]) || vec_ymm(&op[1]))
+                die_line("ymm operand needs a VEX instruction");
             sse_ld(ldops[i].pfx, 0, ldops[i].opc, &op[0], op[1].reg);
             return 1;
         }
@@ -2457,87 +3057,7 @@ static int handle_sse(const char *mn, const struct operand *op, int nop)
         }
     }
 
-    /* SSE2 packed integer moves and arithmetic used by kernel .S (ChaCha
-       vDSO etc.). */
-    if (strcmp(mn, "movdqa") == 0 || strcmp(mn, "movdqu") == 0) {
-        uint8_t *dummy = NULL; (void)dummy;
-        uint8_t load = (mn[5] == 'a') ? 0x6FU : 0x6FU;
-        uint8_t store = (mn[5] == 'a') ? 0x7FU : 0x7FU;
-        if (op[1].kind == OP_REG && op[1].is_xmm) {
-            if (op[0].kind == OP_REG && !op[0].is_xmm)
-                die_line("movdq* source is a GP register");
-            sse_ld(0x66, 0, load, &op[0], op[1].reg);
-            return 1;
-        }
-        if (op[0].kind == OP_REG && op[0].is_xmm && op[1].kind == OP_MEM) {
-            sse_ld(0x66, 0, store, &op[1], op[0].reg);
-            return 1;
-        }
-        die_line("unsupported movdq* operands");
-    }
-    if ((strcmp(mn, "paddd") == 0 || strcmp(mn, "paddq") == 0 ||
-         strcmp(mn, "paddw") == 0 || strcmp(mn, "paddb") == 0 ||
-         strcmp(mn, "psubd") == 0 || strcmp(mn, "psubq") == 0 ||
-         strcmp(mn, "pand") == 0 || strcmp(mn, "pandn") == 0 ||
-         strcmp(mn, "por") == 0) && nop == 2) {
-        uint8_t opc = 0;
-        if (strcmp(mn, "paddd") == 0) opc = 0xFE;
-        else if (strcmp(mn, "paddq") == 0) opc = 0xD4;
-        else if (strcmp(mn, "paddw") == 0) opc = 0xFD;
-        else if (strcmp(mn, "paddb") == 0) opc = 0xFC;
-        else if (strcmp(mn, "psubd") == 0) opc = 0xFA;
-        else if (strcmp(mn, "psubq") == 0) opc = 0xFB;
-        else if (strcmp(mn, "pand") == 0) opc = 0xDB;
-        else if (strcmp(mn, "pandn") == 0) opc = 0xDF;
-        else opc = 0xEB;
-        if (op[1].kind != OP_REG || !op[1].is_xmm) die_line("packed op dst must be xmm");
-        if (op[0].kind == OP_REG && !op[0].is_xmm) die_line("packed op src must be xmm/mem");
-        sse_ld(0x66, 0, opc, &op[0], op[1].reg);
-        return 1;
-    }
-    if ((strcmp(mn, "pslld") == 0 || strcmp(mn, "psrld") == 0 ||
-         strcmp(mn, "psrad") == 0) && nop == 2) {
-        uint8_t ext = strcmp(mn, "pslld") == 0 ? 6U :
-                      strcmp(mn, "psrld") == 0 ? 2U : 4U;
-        if (op[1].kind != OP_REG || !op[1].is_xmm) die_line("shift dst must be xmm");
-        if (op[0].kind == OP_IMM) {
-            emit_byte(0x66U);
-            if (mem_needs_addr_prefix(&op[1])) emit_byte(0x67U);
-            emit_sse_rex(0, 0, &op[1]);
-            emit_byte(0x0FU); emit_byte(0x72U);
-            emit_modrm_op(ext, &op[1], 1);
-            emit_byte((uint8_t)op[0].expr.num);
-            return 1;
-        }
-        if (op[0].kind == OP_REG && op[0].is_xmm) {
-            uint8_t opc = strcmp(mn, "pslld") == 0 ? 0xF2U :
-                          strcmp(mn, "psrld") == 0 ? 0xD2U : 0xE2U;
-            sse_ld(0x66, 0, opc, &op[0], op[1].reg);
-            return 1;
-        }
-        if (op[0].kind == OP_MEM) {
-            uint8_t opc = strcmp(mn, "pslld") == 0 ? 0xF2U :
-                          strcmp(mn, "psrld") == 0 ? 0xD2U : 0xE2U;
-            sse_ld(0x66, 0, opc, &op[0], op[1].reg);
-            return 1;
-        }
-    }
-    if (strcmp(mn, "pshufd") == 0 && nop == 3) {
-        if (op[0].kind != OP_IMM || op[2].kind != OP_REG || !op[2].is_xmm)
-            die_line("bad pshufd operands");
-        if (op[1].kind == OP_REG && !op[1].is_xmm)
-            die_line("pshufd src must be xmm/mem");
-        emit_byte(0x66U);
-        if (mem_needs_addr_prefix(&op[1])) emit_byte(0x67U);
-        emit_sse_rex(0, op[2].reg, &op[1]);
-        emit_byte(0x0FU); emit_byte(0x70U);
-        emit_modrm_op((uint8_t)op[2].reg, &op[1], 1);
-        emit_byte((uint8_t)op[0].expr.num);
-        return 1;
-    }
-
-    fprintf(stderr, "as:%d: unsupported SSE instruction '%s' (xmm operands; not in QBE set)\n",
-            cur_line, mn);
+    fprintf(stderr, "as:%d: unsupported SSE instruction '%s'\n", cur_line, mn);
     exit(1);
 }
 
@@ -3268,7 +3788,7 @@ static int text_is_register(const char *s)
         const char *p = s;
         int id = 0, rip = 0, xmm = 0;
         enum reg_sz sz = RSZ_NONE;
-        if (!parse_reg_tok(&p, &id, &sz, &rip, &xmm)) return 0;
+        if (!parse_reg_tok(&p, &id, &sz, &rip, &xmm, NULL)) return 0;
         while (*p == ' ' || *p == '\t') p++;
         return *p == '\0';
     }
@@ -3796,30 +4316,40 @@ static void handle_directive(const char *dir, char *rest)
         else sz = 4;
         if (strcmp(dir, ".octa") == 0) {
             const char *p = skip_ws(rest);
-            if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
-                const char *q = p + 2;
-                uint64_t lo = 0, hi = 0;
-                int nd = 0;
-                while (isxdigit((unsigned char)*q)) {
-                    unsigned d;
-                    char c = *q++;
-                    if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
-                    else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a' + 10);
-                    else d = (unsigned)(c - 'A' + 10);
-                    uint64_t nh = (hi << 4) | (lo >> 60);
-                    lo = (lo << 4) | d;
-                    hi = nh;
-                    if (++nd > 32) die_line(".octa literal too large");
+            /* GAS allows comma-separated 128-bit values on one line, as in
+               the kernel's `\t.octa mask, mask` shuffle constants. */
+            for (;;) {
+                if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+                    const char *q = p + 2;
+                    uint64_t lo = 0, hi = 0;
+                    int nd = 0;
+                    while (isxdigit((unsigned char)*q)) {
+                        unsigned d;
+                        char c = *q++;
+                        if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
+                        else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a' + 10);
+                        else d = (unsigned)(c - 'A' + 10);
+                        uint64_t nh = (hi << 4) | (lo >> 60);
+                        lo = (lo << 4) | d;
+                        hi = nh;
+                        if (++nd > 32) die_line(".octa literal too large");
+                    }
+                    emit_le64(lo);
+                    emit_le64(hi);
+                    p = q;
+                } else {
+                    struct expr_val ev;
+                    const char *p2 = p;
+                    if (!parse_expr(&p2, &ev)) die_line("bad .octa value");
+                    p = p2;
+                    emit_le64((uint64_t)ev.num);
+                    emit_le64(ev.num < 0 ? ~0ULL : 0ULL);
                 }
-                emit_le64(lo);
-                emit_le64(hi);
-                return;
+                while (*p == ' ' || *p == '\t') p++;
+                if (*p != ',') break;
+                p++;
+                while (*p == ' ' || *p == '\t') p++;
             }
-            struct expr_val ev;
-            const char *p2 = p;
-            if (!parse_expr(&p2, &ev)) die_line("bad .octa value");
-            emit_le64((uint64_t)ev.num);
-            emit_le64(ev.num < 0 ? ~0ULL : 0ULL);
             return;
         }
         const char *p = rest;
@@ -5959,10 +6489,12 @@ static void assemble_insn(const char *mn_raw, char *rest)
     if (ml >= sizeof(mn)) die_line("mnemonic too long");
     for (size_t i = 0; i <= ml; i++) mn[i] = (char)tolower((unsigned char)mn_raw[i]);
 
-    char *ops_s[3] = { NULL, NULL, NULL };
+    char *ops_s[4] = { NULL, NULL, NULL, NULL };
     int nop = 0;
-    split_ops(rest, ops_s, 3, &nop);
-    struct operand op[3];
+    /* 4 slots: VEX/EVEX three-operand forms add an immediate operand
+       (vpalignr $n, src2, src1, dst), so the historical 3 would truncate. */
+    split_ops(rest, ops_s, 4, &nop);
+    struct operand op[4];
     for (int i = 0; i < nop; i++) parse_operand(ops_s[i], &op[i]);
 
     if (handle_sse(mn, op, nop)) return;
@@ -6892,6 +7424,18 @@ static void assemble_insn(const char *mn_raw, char *rest)
             emit_modrm_op(unaries[i].ext, &op[0], 0);
             return;
         }
+    }
+
+    if (strcmp(mn, "bswap") == 0 && nop == 1 && op[0].kind == OP_REG &&
+        !op[0].is_xmm && !op[0].special) {
+        /* 0F C8+rd: byte swap a 32- or 64-bit GP register. */
+        if (op[0].reg_sz != RSZ_32 && op[0].reg_sz != RSZ_64)
+            die_line("bswap needs a 32- or 64-bit register");
+        if (x86_mode() == 64)
+            emit_rex_if_needed(op[0].reg_sz == RSZ_64, 0, 0, op[0].reg, 0);
+        emit_byte(0x0FU);
+        emit_byte((uint8_t)(0xC8U + (op[0].reg & 7)));
+        return;
     }
 
     /* Double-precision shifts: shld/shrd src, dst [,cl|$imm] */
@@ -8583,7 +9127,7 @@ static int cv_reg_name(const char *s)
     int id = 0, rip = 0, xmm = 0;
     enum reg_sz sz = RSZ_NONE;
     const char *p = s;
-    if (!parse_reg_tok(&p, &id, &sz, &rip, &xmm)) return 0;
+    if (!parse_reg_tok(&p, &id, &sz, &rip, &xmm, NULL)) return 0;
     while (*p == ' ' || *p == '\t') p++;
     return *p == '\0';
 }

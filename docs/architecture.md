@@ -1,6 +1,6 @@
 # Architecture
 
-Cproc-Linux 0.3.1 is a fork and integration around
+Cproc-Linux 0.3.2 is a fork and integration around
 [cproc](https://git.sr.ht/~mcf/cproc) and [QBE](https://c9x.me/compile/),
 with a standalone preprocessor, x86_64/ELF binutils replacements, and a
 GCC-free path for building an x86_64 Linux kernel (both target C and native
@@ -63,7 +63,7 @@ Because the host configuration is generated at build time, the driver and
 `-dM -E`, and `-print-file-name=` queries without executing host GCC.
 `-dumpmachine` reports `x86_64-linux-gnu`, `-dumpversion` reports `5.1.0`
 for Kbuild's GCC probe, and the wrapper identity is
-`cproc-linux 0.3.1 (x86_64-linux-gnu) [cproc + QBE]`.
+`cproc-linux 0.3.2 (x86_64-linux-gnu) [cproc + QBE]`.
 
 ## Components
 
@@ -162,7 +162,7 @@ for the kernel build. They deliberately print GNU Binutils 2.44-compatible
 
 | Tool | Source | Role and supported subset |
 |---|---|---|
-| `as` | `as.c` | Zehnix-lineage dual-architecture AT&T x86/x86-64 ELF assembler. Handles ELF32/ELF64, `.macro`/conditionals and GAS control directives, sections, weak/hidden/alias symbols, data directives, `.incbin`, relocations, RISC-V opt-in plumbing, and GAS compatibility options. Invoked with `--32`/`--64`. |
+| `as` | `as.c` | Zehnix-lineage dual-architecture AT&T x86/x86-64 ELF assembler. Handles ELF32/ELF64, `.macro`/conditionals and GAS control directives, sections, weak/hidden/alias symbols, data directives, `.incbin`, relocations, RISC-V opt-in plumbing, and GAS compatibility options. Also encodes the SSE2/SSSE3/SSE4.1/AVX/AVX2/SHA crypto subset used by the kernel (packed integer, shuffles, shifts, VEX/EVEX forms), with GAS-compatible 2/3-byte VEX selection. Invoked with `--32`/`--64`. |
 | `ld` | `ld.c` | Minimal GNU-compatible ELF linker for x86-64/i386: `-r` relocatable links, normal and GNU thin archives, `--whole-archive`/`--start-group`, linker scripts (`SECTIONS`, `PHDRS`, `ENTRY`, `PROVIDE`, `VERSION`, `ASSERT`, `KEEP`/`SORT`, assignments), `ET_EXEC` and `ET_DYN`/`-shared`/`-pie` with dynamic sections, `--build-id=sha1`, `--emit-relocs`, `--strip-debug`, `--no-undefined`, `-Bsymbolic`, `-soname`, `-z max-page-size=`/`noexecstack`, `--orphan-handling`. |
 | `ar` | `ar.c` | Minimal `ar` supporting classic and GNU thin archives and the kernel Kbuild operations (`cDPrST`, `mPiT`, `t/x/p/d/s`), flattening nested thin archives. |
 | `nm` | `nm.c` | Minimal `nm` for ELF32/ELF64 objects, executables, shared objects, and archives; options used by Kbuild (`-n/-v`, `-S`, `-u`, `-D`, `-p`, `-r`, `-g`, `--defined-only`, `-t`, `-A/-o`). |
@@ -215,7 +215,7 @@ with `PATH` prepended by `build/binutils/path/` and `CPROC_AS` set to
   `CPROC_FALLBACK=1` is explicitly set. `tools/build-kernel.sh` sets
   `CPROC_GCC=/bin/false` by default and does not enable fallback, so
   compiler probes and fallback paths cannot silently call GCC. The
-  reported 0.3.1 verification additionally used failing fake
+  reported 0.3.2 verification additionally used failing fake
   `gcc`/`cc`/`g++`/`clang` wrappers on `PATH` and `CPROC_FALLBACK=1` with a
   record file to prove zero fallbacks.
 - **Kconfig compatibility.** `configs/boot-cproc.config` and
@@ -286,7 +286,7 @@ contains three captured x86_64 6.12.122 kernel configurations:
 `tools/verify-kernel.sh` applies the 6.12.122 compatibility patch
 (`tools/patches/kernel-6.12-cproc.patch`, 6 files) and
 `tools/verify-kernel-7.4.sh` downloads Linux 7.4-rc7, applies
-`tools/patches/kernel-7.4-cproc.patch` (9 files), runs `olddefconfig`,
+`tools/patches/kernel-7.4-cproc.patch` (6 files), runs `olddefconfig`,
 builds `bzImage`, and boots it. The 6.12.122 manual path remains available through
 `tools/build-kernel.sh`.
 
