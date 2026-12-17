@@ -1,0 +1,95 @@
+# skip amd64_sysv amd64_apple amd64_win arm64 arm64_apple rv64
+# Regression: i386 -mregparm=3 must match GCC word-granular allocation:
+# 64-bit arguments take two consecutive regs, small aggregates travel in
+# registers/words, and aggregate result pointers arrive in %eax.
+
+type :tz_rp_S = { w, w, w, }
+
+export function l $tz_rp_f1(w %a, l %b, w %c) {
+@start
+	%bw =l extsw %c
+	%t =l add %b, %bw
+	%aw =l extsw %a
+	%r =l add %t, %aw
+	ret %r
+}
+
+export function l $tz_rp_f2(l %a, w %b, l %c) {
+@start
+	%t =l add %a, %c
+	%bw =l extsw %b
+	%r =l add %t, %bw
+	ret %r
+}
+
+export function w $tz_rp_f3(w %a, w %b, l %c, w %d) {
+@start
+	%ab =w add %a, %b
+	%abc =w add %ab, %c
+	%r =w add %abc, %d
+	ret %r
+}
+
+export function :tz_rp_S $tz_rp_mk(w %x, w %y) {
+@start
+	%p =l alloc4 12
+	storew %x, %p
+	%p1 =l add %p, 4
+	storew %y, %p1
+	%p2 =l add %p, 8
+	%s =w add %x, %y
+	storew %s, %p2
+	ret %p
+}
+
+export function w $tz_rp_agg(:tz_rp_S %s, w %x) {
+@start
+	%a =w loadw %s
+	%s1 =l add %s, 4
+	%b =w loadw %s1
+	%s2 =l add %s, 8
+	%c =w loadw %s2
+	%t1 =w mul %a, 100
+	%t2 =w mul %b, 10
+	%t3 =w add %t1, %t2
+	%t4 =w add %t3, %c
+	%r =w add %t4, %x
+	ret %r
+}
+
+export function l $tz_rp_callg1(w %a, l %b, w %c) {
+@start
+	%r =l call $tz_gcc_f1(w %a, l %b, w %c)
+	ret %r
+}
+
+export function :tz_rp_S $tz_rp_callgmk(w %x, w %y) {
+@start
+	%r =:tz_rp_S call $tz_gcc_mk(w %x, w %y)
+	ret %r
+}
+
+# >>> driver
+# struct S { int a, b, c; };
+# extern long long tz_rp_f1(int, long long, int);
+# extern long long tz_rp_f2(long long, int, long long);
+# extern int tz_rp_f3(int, int, long long, int);
+# extern struct S tz_rp_mk(int, int);
+# extern int tz_rp_agg(struct S, int);
+# extern long long tz_rp_callg1(int, long long, int);
+# extern struct S tz_rp_callgmk(int, int);
+# long long tz_gcc_f1(int a, long long b, int c) { return a + b + c; }
+# struct S tz_gcc_mk(int x, int y) { struct S s = {x, y, x+y}; return s; }
+# int main(void) {
+# 	if (tz_rp_f1(3, 10000000000LL, 7) != 10000000010LL) return 1;
+# 	if (tz_rp_f2(10000000000LL, 4, 5LL) != 10000000009LL) return 2;
+# 	if (tz_rp_f3(3, 4, 10000000000LL, 5) != (int)10000000000LL + 12) return 3;
+# 	struct S s = tz_rp_mk(2, 5);
+# 	if (s.a != 2 || s.b != 5 || s.c != 7) return 4;
+# 	if (tz_rp_agg((struct S){1,2,3}, 4) != 127) return 5;
+# 	if (tz_rp_callg1(3, 10000000000LL, 7) != 10000000010LL) return 6;
+# 	struct S t = tz_rp_callgmk(4, 6);
+# 	if (t.a != 4 || t.b != 6 || t.c != 10) return 7;
+# 	return 0;
+# }
+# <<<

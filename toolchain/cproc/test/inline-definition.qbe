@@ -1,0 +1,7 @@
+export
+inline
+function $f() {
+@start.1
+@body.2
+	ret
+}

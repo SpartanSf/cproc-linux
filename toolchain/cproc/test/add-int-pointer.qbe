@@ -1,0 +1,8 @@
+export
+function $f() {
+@start.1
+@body.2
+	%.1 =l add extern $x, 4
+	ret
+}
+export data $x = align 4 { z 8 }

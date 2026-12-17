@@ -1,0 +1,3 @@
+export data $s = align 8 { l $.Lstring.1, }
+section ".rodata.str1.1" "aMS"
+data $.Lstring.1 = align 1 { b "\001\012SS4\000", }

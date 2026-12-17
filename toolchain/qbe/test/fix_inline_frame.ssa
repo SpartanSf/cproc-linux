@@ -1,0 +1,54 @@
+# skip arm64 arm64_apple rv64 i386
+# Regression test: the inliner must reject retaddr/frameaddr/getrsp/
+# flagsread helpers so their frame/stack/flags context stays intact.
+# Compiled output should keep calls to $g_retaddr etc. (IL-level test;
+# runtime simply checks the program links and runs.)
+
+function l $g_retaddr() {
+@start
+	%r =l retaddr
+	ret %r
+}
+
+function l $g_frameaddr() {
+@start
+	%r =l frameaddr
+	ret %r
+}
+
+function l $g_getrsp() {
+@start
+	%r =l getrsp
+	ret %r
+}
+
+function w $g_flagsread() {
+@start
+	%r =w flagsread
+	ret %r
+}
+
+export function l $f_ret(l %a) {
+@start
+	%c =l call $g_retaddr()
+	%s =l add %a, %c
+	ret %s
+}
+
+export function w $main() {
+@start
+	%a =l alloc4 8
+	storew 4, %a
+	%r =l call $f_ret(l %a)
+	%x =w call $g_flagsread()
+	%p =l call $g_frameaddr()
+	%q =l call $g_getrsp()
+	%t =w add %x, 0
+	%u =l add %p, 0
+	%v =l add %q, 0
+	%z =l add %r, %v
+	%w =l add %z, %u
+	%ok =w ceql %w, 0
+	%ret =w copy 0
+	ret %ret
+}

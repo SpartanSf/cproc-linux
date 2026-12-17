@@ -1,0 +1,181 @@
+# skip amd64_sysv amd64_apple amd64_win arm64_apple rv64 i386
+# Regression: arm64_apple far-slot store through V31 must use the
+# stored value width (d31/str d31 for 64-bit), not the store class Kw.
+export function l $f(l %p, w %n) {
+@start
+	%a =l alloc8 40000
+	%base =l add %a, %p
+	%v0 =l load %base
+	%v1 =l load %base
+	%v2 =l load %base
+	%v3 =l load %base
+	%v4 =l load %base
+	%v5 =l load %base
+	%v6 =l load %base
+	%v7 =l load %base
+	%v8 =l load %base
+	%v9 =l load %base
+	%v10 =l load %base
+	%v11 =l load %base
+	%v12 =l load %base
+	%v13 =l load %base
+	%v14 =l load %base
+	%v15 =l load %base
+	%v16 =l load %base
+	%v17 =l load %base
+	%v18 =l load %base
+	%v19 =l load %base
+	%v20 =l load %base
+	%v21 =l load %base
+	%v22 =l load %base
+	%v23 =l load %base
+	%v24 =l load %base
+	%v25 =l load %base
+	%v26 =l load %base
+	%v27 =l load %base
+	%v28 =l load %base
+	%v29 =l load %base
+	%v30 =l load %base
+	%v31 =l load %base
+	%v32 =l load %base
+	%v33 =l load %base
+	%v34 =l load %base
+	%v35 =l load %base
+	%v36 =l load %base
+	%v37 =l load %base
+	%v38 =l load %base
+	%v39 =l load %base
+	jmp @loop
+@loop
+	%x0 =l phi @start 100, @loop %y0
+	%x1 =l phi @start 101, @loop %y1
+	%x2 =l phi @start 102, @loop %y2
+	%x3 =l phi @start 103, @loop %y3
+	%x4 =l phi @start 104, @loop %y4
+	%x5 =l phi @start 105, @loop %y5
+	%x6 =l phi @start 106, @loop %y6
+	%x7 =l phi @start 107, @loop %y7
+	%x8 =l phi @start 108, @loop %y8
+	%x9 =l phi @start 109, @loop %y9
+	%x10 =l phi @start 110, @loop %y10
+	%x11 =l phi @start 111, @loop %y11
+	%x12 =l phi @start 112, @loop %y12
+	%x13 =l phi @start 113, @loop %y13
+	%x14 =l phi @start 114, @loop %y14
+	%x15 =l phi @start 115, @loop %y15
+	%x16 =l phi @start 116, @loop %y16
+	%x17 =l phi @start 117, @loop %y17
+	%x18 =l phi @start 118, @loop %y18
+	%x19 =l phi @start 119, @loop %y19
+	%x20 =l phi @start 120, @loop %y20
+	%x21 =l phi @start 121, @loop %y21
+	%x22 =l phi @start 122, @loop %y22
+	%x23 =l phi @start 123, @loop %y23
+	%x24 =l phi @start 124, @loop %y24
+	%x25 =l phi @start 125, @loop %y25
+	%x26 =l phi @start 126, @loop %y26
+	%x27 =l phi @start 127, @loop %y27
+	%x28 =l phi @start 128, @loop %y28
+	%x29 =l phi @start 129, @loop %y29
+	%x30 =l phi @start 130, @loop %y30
+	%x31 =l phi @start 131, @loop %y31
+	%x32 =l phi @start 132, @loop %y32
+	%x33 =l phi @start 133, @loop %y33
+	%x34 =l phi @start 134, @loop %y34
+	%x35 =l phi @start 135, @loop %y35
+	%x36 =l phi @start 136, @loop %y36
+	%x37 =l phi @start 137, @loop %y37
+	%x38 =l phi @start 138, @loop %y38
+	%x39 =l phi @start 139, @loop %y39
+	%y0 =l add %x0, 1
+	%y1 =l add %x1, 2
+	%y2 =l add %x2, 3
+	%y3 =l add %x3, 4
+	%y4 =l add %x4, 5
+	%y5 =l add %x5, 6
+	%y6 =l add %x6, 7
+	%y7 =l add %x7, 8
+	%y8 =l add %x8, 9
+	%y9 =l add %x9, 10
+	%y10 =l add %x10, 11
+	%y11 =l add %x11, 12
+	%y12 =l add %x12, 13
+	%y13 =l add %x13, 14
+	%y14 =l add %x14, 15
+	%y15 =l add %x15, 16
+	%y16 =l add %x16, 17
+	%y17 =l add %x17, 18
+	%y18 =l add %x18, 19
+	%y19 =l add %x19, 20
+	%y20 =l add %x20, 21
+	%y21 =l add %x21, 22
+	%y22 =l add %x22, 23
+	%y23 =l add %x23, 24
+	%y24 =l add %x24, 25
+	%y25 =l add %x25, 26
+	%y26 =l add %x26, 27
+	%y27 =l add %x27, 28
+	%y28 =l add %x28, 29
+	%y29 =l add %x29, 30
+	%y30 =l add %x30, 31
+	%y31 =l add %x31, 32
+	%y32 =l add %x32, 33
+	%y33 =l add %x33, 34
+	%y34 =l add %x34, 35
+	%y35 =l add %x35, 36
+	%y36 =l add %x36, 37
+	%y37 =l add %x37, 38
+	%y38 =l add %x38, 39
+	%y39 =l add %x39, 40
+	jnz %n, @loop, @exit
+@exit
+	%sum =l add %x0, %x1
+	%sum =l add %sum, %x2
+	%sum =l add %sum, %x3
+	%sum =l add %sum, %x4
+	%sum =l add %sum, %x5
+	%sum =l add %sum, %x6
+	%sum =l add %sum, %x7
+	%sum =l add %sum, %x8
+	%sum =l add %sum, %x9
+	%sum =l add %sum, %x10
+	%sum =l add %sum, %x11
+	%sum =l add %sum, %x12
+	%sum =l add %sum, %x13
+	%sum =l add %sum, %x14
+	%sum =l add %sum, %x15
+	%sum =l add %sum, %x16
+	%sum =l add %sum, %x17
+	%sum =l add %sum, %x18
+	%sum =l add %sum, %x19
+	%sum =l add %sum, %x20
+	%sum =l add %sum, %x21
+	%sum =l add %sum, %x22
+	%sum =l add %sum, %x23
+	%sum =l add %sum, %x24
+	%sum =l add %sum, %x25
+	%sum =l add %sum, %x26
+	%sum =l add %sum, %x27
+	%sum =l add %sum, %x28
+	%sum =l add %sum, %x29
+	%sum =l add %sum, %x30
+	%sum =l add %sum, %x31
+	%sum =l add %sum, %x32
+	%sum =l add %sum, %x33
+	%sum =l add %sum, %x34
+	%sum =l add %sum, %x35
+	%sum =l add %sum, %x36
+	%sum =l add %sum, %x37
+	%sum =l add %sum, %x38
+	%sum =l add %sum, %x39
+	storel %sum, %a
+	ret %sum
+}
+
+# >>> driver
+# extern long f(void *, int);
+# int main(void) {
+# 	if (f(0, 0) != 4780) return 1;
+# 	return 0;
+# }
+# <<<

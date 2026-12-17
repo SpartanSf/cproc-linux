@@ -1,0 +1,30 @@
+# Regression test for inlining a function taking an aggregate (Oparc)
+# parameter; the pointer parameter must be copied into a fresh temp.
+
+type :pair = { w, w }
+
+function w $g(:pair %p) {
+@start
+	%a =w loadw %p
+	%q =l add %p, 4
+	%b =w loadw %q
+	%p =l copy 0
+	%r =w add %a, %b
+	ret %r
+}
+
+export function w $f(w %x) {
+@start
+	%s =l alloc4 8
+	storew %x, %s
+	%t =l add %s, 4
+	storew 10, %t
+	%r =w call $g(:pair %s)
+	%z =w add %r, %x
+	ret %z
+}
+
+# >>> driver
+# extern int f(int);
+# int main(void) { return f(5) == 20 ? 0 : 1; }
+# <<<

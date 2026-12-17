@@ -1,0 +1,20 @@
+export
+function w $main() {
+@start.1
+	%.1 =l alloc4 4
+@body.2
+	storew 0, %.1
+	%.2 =w loadw %.1
+	%.3 =w add %.2, 1
+	storew %.3, %.1
+	%.4 =l extsw %.3
+	%.5 =l mul %.4, 4
+	%.6 =w loadw %.1
+	%.7 =w add %.6, 1
+	storew %.7, %.1
+	%.8 =l extsw %.7
+	%.9 =l mul %.8, 4
+	%.10 =w loadw %.1
+	%.11 =w cnew %.10, 2
+	ret %.11
+}

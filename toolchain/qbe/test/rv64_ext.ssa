@@ -1,0 +1,38 @@
+# skip amd64_sysv amd64_apple amd64_win arm64 arm64_apple i386
+# Regression: rv64 extern references use lga (GOT) with no addend, offsets
+# are added separately, and local globals use PC-relative lla.
+
+export function l $tz_r_arr() {
+@start
+	%p =l add extern $fooarr, 8
+	%v =l load %p
+	ret %v
+}
+
+export function l $tz_r_big() {
+@start
+	%p =l add extern $foo, 5000
+	%v =l load %p
+	ret %v
+}
+
+export function l $tz_r_local() {
+@start
+	%p =l copy $tz_r_data
+	%v =l load %p
+	ret %v
+}
+
+data $tz_r_data = { l 99 }
+
+# >>> driver
+# extern long tz_r_arr(void), tz_r_big(void), tz_r_local(void);
+# long fooarr[4] = {5, 7, 9, 11};
+# long foo[1024] = {[625] = 77};
+# int main(void) {
+# 	if (tz_r_arr() != 7) return 1;
+# 	if (tz_r_big() != 77) return 2;
+# 	if (tz_r_local() != 99) return 3;
+# 	return 0;
+# }
+# <<<

@@ -1,0 +1,47 @@
+# skip amd64_win i386
+# Regression: normal (non-kernel-model) extern references keep GOT/PLT
+# indirection and work for calls, loads, stores, and addresses.
+
+export function l $tz_ex_call(l %x) {
+@start
+	%a =l call extern $tz_ex_fn(l %x)
+	%b =l call extern $tz_ex_fn(l %a)
+	%r =l add %a, %b
+	ret %r
+}
+
+export function l $tz_ex_load() {
+@start
+	%p =l copy extern $tz_ex_var
+	%v =l load %p
+	ret %v
+}
+
+export function $tz_ex_store(l %v) {
+@start
+	%p =l copy extern $tz_ex_var
+	storel %v, %p
+	ret
+}
+
+export function l $tz_ex_addr() {
+@start
+	%p =l copy extern $tz_ex_var
+	ret %p
+}
+
+# >>> driver
+# extern long tz_ex_call(long), tz_ex_load(void);
+# extern void tz_ex_store(long);
+# extern long *tz_ex_addr(void);
+# long tz_ex_var = 41;
+# long tz_ex_fn(long x) { return x + 1; }
+# int main(void) {
+# 	if (tz_ex_call(5) != 13) return 1;
+# 	if (tz_ex_load() != 41) return 2;
+# 	tz_ex_store(7);
+# 	if (tz_ex_load() != 7) return 3;
+# 	if (tz_ex_addr() != &tz_ex_var) return 4;
+# 	return 0;
+# }
+# <<<

@@ -1,0 +1,44 @@
+# Zehnix patch: volatile load/store semantics.
+# Volatile accesses must survive all optimization passes
+# (copy elimination, GVN/CSE, GCM dead-code elimination,
+# load forwarding, slot promotion/coalescing) in order,
+# even when a volatile load's result is unused.
+
+export
+function w $f(l %p, l %q) {
+@start
+	%dead =w loadsw volatile %p
+	storew 1, %p
+	storew volatile 2, %q
+	%x =w loadsw volatile %p
+	%y =w add %x, 10
+	storew volatile %y, %p
+	%z =w loadsw %q
+	ret %z
+}
+
+export
+function w $g(l %p) {
+@start
+	%dead =w loadsw volatile %p
+	%deadl =l load volatile %p
+	storew volatile 7, %p
+	ret 3
+}
+
+# >>> driver
+# extern int f(int *, int *);
+# extern int g(int *);
+# int main() {
+# 	int x = 0, y = 0;
+# 	if (f(&x, &y) != 2)
+# 		return 1;
+# 	x = 0;
+# 	if (f(&x, &x) != 12 || x != 12)
+# 		return 2;
+# 	x = 0;
+# 	if (g(&x) != 3 || x != 7)
+# 		return 3;
+# 	return 0;
+# }
+# <<<

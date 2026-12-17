@@ -1,0 +1,23 @@
+export
+function w $main() {
+@start.1
+	%.1 =l alloc4 4
+	%.2 =l alloc8 8
+	%.3 =l alloc4 4
+@body.2
+	storew 0, %.1
+	%.4 =w loadw %.1
+	jnz %.4, @cond_true.3, @cond_false.4
+@cond_true.3
+	%.5 =l extsw 0
+	jmp @cond_join.5
+@cond_false.4
+	%.6 =w loadw %.1
+	storew %.6, %.3
+@cond_join.5
+	%.7 =l phi @cond_true.3 %.5, @cond_false.4 %.3
+	storel %.7, %.2
+	%.8 =l loadl %.2
+	%.9 =w loadw %.8
+	ret %.9
+}

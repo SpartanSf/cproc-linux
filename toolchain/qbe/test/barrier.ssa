@@ -1,0 +1,20 @@
+# Regression: Obarrier must compile and run on every target backend.
+
+export function w $tz_bar(l %p, w %a) {
+@start
+	storew 5, %p
+	barrier
+	%v =w loadsw %p
+	%r =w add %a, %v
+	ret %r
+}
+
+# >>> driver
+# extern int tz_bar(int *, int);
+# int main(void) {
+# 	int x = 0;
+# 	if (tz_bar(&x, 37) != 42) return 1;
+# 	if (x != 5) return 2;
+# 	return 0;
+# }
+# <<<

@@ -1,0 +1,3 @@
+section ".rodata" "a"
+export data $a = align 4 { z 4 }
+export data $b = align 4 { z 4 }

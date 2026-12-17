@@ -1,0 +1,139 @@
+export data $a = align 4 { w 12, w 34, w 56, }
+export data $b = align 4 { w 97, w 98, w 99, }
+export data $c = align 4 { w 0, }
+export
+function w $f() {
+@start.1
+@body.2
+	%.1 =w loadw extern $c
+	%.2 =w add %.1, 1
+	storew %.2, extern $c
+	ret 3
+}
+export
+function w $g(w %.3, ...) {
+@start.3
+	%.4 =l alloc4 4
+	storew %.3, %.4
+	%.5 =l alloc8 24
+	%.9 =l alloc8 8
+	%.10 =l alloc4 4
+@body.4
+	%.6 =w loadw %.4
+	%.7 =l extsw %.6
+	%.8 =l mul %.7, 1
+	storel 0, %.9
+	storew 1, %.10
+	vastart %.5
+	%.11 =w loadw %.10
+	%.12 =w sub %.11, 1
+	storew %.12, %.10
+	%.13 =l loadl %.9
+	%.14 =l vaarg %.5
+	%.15 =w loadw %.10
+	ret %.15
+}
+export
+function w $main() {
+@start.5
+	%.16 =l alloc4 4
+	%.20 =l alloc8 8
+	%.28 =l alloc8 8
+	%.33 =l alloc4 4
+	%.38 =l alloc4 4
+	%.49 =l alloc4 %.19
+	%.58 =l alloc8 8
+	%.71 =l alloc8 8
+	%.87 =l alloc8 8
+@body.6
+	storew 0, %.16
+	%.17 =w call extern $f()
+	%.18 =l extsw %.17
+	%.19 =l mul %.18, 4
+	storel 0, %.20
+	%.21 =w loadw %.16
+	%.22 =w loadw extern $c
+	%.23 =w cnew %.22, 1
+	%.24 =w add %.21, %.23
+	storew %.24, %.16
+	%.25 =w loadw extern $c
+	%.26 =w add %.25, 1
+	storew %.26, extern $c
+	%.27 =l loadl %.20
+	%.29 =w loadw %.16
+	%.30 =w loadw extern $c
+	%.31 =w cnew %.30, 2
+	%.32 =w add %.29, %.31
+	storew %.32, %.16
+	%.34 =w loadw %.16
+	%.35 =w loadw extern $c
+	%.36 =w cnew %.35, 2
+	%.37 =w add %.34, %.36
+	storew %.37, %.16
+	%.39 =w loadw %.16
+	%.40 =w loadw extern $c
+	%.41 =w cnew %.40, 2
+	%.42 =w add %.39, %.41
+	storew %.42, %.16
+	%.43 =w loadw %.16
+	%.44 =l loadl %.20
+	%.45 =w cnel %.44, 0
+	%.46 =w add %.43, %.45
+	storew %.46, %.16
+	%.47 =w loadw extern $c
+	%.48 =w add %.47, 1
+	storew %.48, extern $c
+	storel extern $a, %.20
+	%.50 =w loadw %.16
+	%.51 =w loadw extern $c
+	%.52 =w cnew %.51, 3
+	%.53 =w add %.50, %.52
+	storew %.53, %.16
+	%.54 =w loadw %.16
+	%.55 =l loadl %.20
+	%.56 =w cnel %.55, extern $a
+	%.57 =w add %.54, %.56
+	storew %.57, %.16
+	%.59 =w loadw %.16
+	%.60 =w loadw extern $c
+	%.61 =w cnew %.60, 3
+	%.62 =w add %.59, %.61
+	storew %.62, %.16
+	%.63 =w loadw %.16
+	%.64 =l loadl %.20
+	%.65 =w cnel %.64, extern $a
+	%.66 =w add %.63, %.65
+	storew %.66, %.16
+	%.67 =w loadw %.16
+	%.68 =w loadw extern $c
+	%.69 =w cnew %.68, 4
+	%.70 =w add %.67, %.69
+	storew %.70, %.16
+	%.72 =w loadw extern $c
+	%.73 =w add %.72, 1
+	storew %.73, extern $c
+	%.74 =l loadl %.20
+	storel 0, %.71
+	%.75 =l loadl %.71
+	%.76 =w loadw %.16
+	%.77 =w loadw extern $c
+	%.78 =w cnew %.77, 5
+	%.79 =w add %.76, %.78
+	storew %.79, %.16
+	%.80 =w loadw %.16
+	%.81 =l loadl %.20
+	%.82 =w call extern $g(w 3, ..., l %.81)
+	%.83 =w add %.80, %.82
+	storew %.83, %.16
+	%.84 =w loadw extern $c
+	%.85 =w add %.84, 1
+	storew %.85, extern $c
+	%.86 =l loadl %.20
+	%.88 =w loadw %.16
+	%.89 =w loadw extern $c
+	%.90 =w cnew %.89, 6
+	%.91 =w add %.88, %.90
+	storew %.91, %.16
+	%.92 =w loadw %.16
+	ret %.92
+}

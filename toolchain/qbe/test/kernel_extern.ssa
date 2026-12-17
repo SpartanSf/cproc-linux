@@ -1,0 +1,57 @@
+# skip amd64_sysv amd64_apple amd64_win arm64 arm64_apple rv64 i386
+# Regression: under QBE_CMODEL_KERNEL=1, SExt extern calls and address
+# references are lowered directly (no @plt/GOT), including huge offsets.
+# Manual test:
+#   QBE_CMODEL_KERNEL=1 qbe -t amd64_sysv kernel_extern.ssa > t.s
+#   gcc -c t.s && readelf -r t.o   # expect no GOTPCREL relocations
+
+export function l $tz_ke_call(l %x) {
+@start
+	%a =l call extern $tz_ke_fn(l %x)
+	%b =l call extern $tz_ke_fn(l %a)
+	%r =l add %a, %b
+	ret %r
+}
+
+export function l $tz_ke_load() {
+@start
+	%p =l copy extern $tz_ke_var
+	%v =l load %p
+	ret %v
+}
+
+export function $tz_ke_store(l %v) {
+@start
+	%p =l copy extern $tz_ke_var
+	storel %v, %p
+	ret
+}
+
+export function l $tz_ke_addr() {
+@start
+	%p =l copy extern $tz_ke_var
+	ret %p
+}
+
+export function l $tz_ke_big() {
+@start
+	%p =l add extern $tz_ke_var, 3000000000
+	%v =l load %p
+	ret %v
+}
+
+# >>> driver
+# extern long tz_ke_call(long), tz_ke_load(void);
+# extern void tz_ke_store(long);
+# extern long *tz_ke_addr(void);
+# long tz_ke_var = 41;
+# long tz_ke_fn(long x) { return x + 1; }
+# int main(void) {
+# 	if (tz_ke_call(5) != 13) return 1;
+# 	if (tz_ke_load() != 41) return 2;
+# 	tz_ke_store(7);
+# 	if (tz_ke_load() != 7) return 3;
+# 	if (tz_ke_addr() != &tz_ke_var) return 4;
+# 	return 0;
+# }
+# <<<

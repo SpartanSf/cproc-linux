@@ -1,0 +1,18 @@
+export
+function $f(w %.1) {
+@start.1
+	%.2 =l alloc4 4
+	storew %.1, %.2
+@body.2
+	ret
+@dead.5
+	%.3 =w loadw %.2
+	jmp @switch_cond.3
+@switch_case.6
+	jmp @switch_join.4
+@switch_cond.3
+	%.4 =w ceqw %.3, 0
+	jnz %.4, @switch_case.6, @switch_join.4
+@switch_join.4
+	ret
+}

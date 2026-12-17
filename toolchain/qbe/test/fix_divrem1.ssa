@@ -1,0 +1,44 @@
+# Regression test for div/rem by 1 (simpl.c left stale arg[1]).
+# All four targets must compile this without corrupting Ocopy operands.
+
+export function w $div1w(w %x) {
+@start
+	%r =w div %x, 1
+	ret %r
+}
+
+export function w $rem1w(w %x) {
+@start
+	%r =w rem %x, 1
+	ret %r
+}
+
+export function l $div1l(l %x) {
+@start
+	%r =l div %x, 1
+	ret %r
+}
+
+export function l $rem1l(l %x) {
+@start
+	%r =l rem %x, 1
+	ret %r
+}
+
+# >>> driver
+# extern int div1w(int);
+# extern int rem1w(int);
+# extern long div1l(long);
+# extern long rem1l(long);
+# int main(void) {
+# 	if (div1w(5) != 5 || div1w(-7) != -7)
+# 		return 1;
+# 	if (rem1w(5) != 0 || rem1w(-7) != 0)
+# 		return 2;
+# 	if (div1l(1234567890123L) != 1234567890123L || div1l(-9L) != -9L)
+# 		return 3;
+# 	if (rem1l(1234567890123L) != 0 || rem1l(-9L) != 0)
+# 		return 4;
+# 	return 0;
+# }
+# <<<

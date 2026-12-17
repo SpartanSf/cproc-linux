@@ -1,0 +1,83 @@
+# Regression: amd64 folded load memory operand must not be clobbered by
+# the two-address destination copy when the result register aliases the
+# address base/index (previously only protected under -no-sse).
+# Also checks that a volatile load is not folded away.
+
+export function w $tz_fadd(l %p, w %a, w %b) {
+@start
+	%bl =l extsw %b
+	%off =l shl %bl, 2
+	%addr =l add %p, %off
+	%v =w loadsw %addr
+	%r =w add %a, %v
+	%a3 =w mul %a, 3
+	%t =w add %r, %a3
+	%b5 =w mul %b, 5
+	%res =w add %t, %b5
+	ret %res
+}
+
+export function w $tz_fsub(l %p, w %a, w %b) {
+@start
+	%bl =l extsw %b
+	%off =l shl %bl, 2
+	%addr =l add %p, %off
+	%v =w loadsw %addr
+	%r =w sub %a, %v
+	%a3 =w mul %a, 3
+	%t =w add %r, %a3
+	%b5 =w mul %b, 5
+	%res =w add %t, %b5
+	ret %res
+}
+
+export function w $tz_fmul(l %p, w %a, w %b) {
+@start
+	%bl =l extsw %b
+	%off =l shl %bl, 2
+	%addr =l add %p, %off
+	%v =w loadsw %addr
+	%r =w mul %a, %v
+	%a3 =w mul %a, 3
+	%t =w add %r, %a3
+	%b5 =w mul %b, 5
+	%res =w add %t, %b5
+	ret %res
+}
+
+export function w $tz_fxor(l %p, w %a, w %b) {
+@start
+	%bl =l extsw %b
+	%off =l shl %bl, 2
+	%addr =l add %p, %off
+	%v =w loadsw %addr
+	%r =w xor %a, %v
+	%a3 =w mul %a, 3
+	%t =w add %r, %a3
+	%b5 =w mul %b, 5
+	%res =w add %t, %b5
+	ret %res
+}
+
+export function w $tz_fvol(l %p, w %a) {
+@start
+	%v =w loadsw volatile %p
+	%r =w add %a, %v
+	ret %r
+}
+
+# >>> driver
+# extern int tz_fadd(int *, int, int), tz_fsub(int *, int, int);
+# extern int tz_fmul(int *, int, int), tz_fxor(int *, int, int);
+# extern int tz_fvol(int *, int);
+# int main(void) {
+# 	int arr[8] = {1,2,3,4,5,6,7,8};
+# 	int a = 5, b = 2;
+# 	if (tz_fadd(arr, a, b) != (a + arr[b]) + a*3 + b*5) return 1;
+# 	if (tz_fsub(arr, a, b) != (a - arr[b]) + a*3 + b*5) return 2;
+# 	if (tz_fmul(arr, a, b) != (a * arr[b]) + a*3 + b*5) return 3;
+# 	if (tz_fxor(arr, a, b) != (a ^ arr[b]) + a*3 + b*5) return 4;
+# 	if (tz_fvol(arr, a) != a + arr[0]) return 5;
+# 	return 0;
+# }
+# <<<

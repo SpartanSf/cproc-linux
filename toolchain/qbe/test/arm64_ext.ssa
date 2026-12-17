@@ -1,0 +1,28 @@
+# skip amd64_sysv amd64_apple amd64_win arm64_apple rv64 i386
+# Regression: arm64 extern+offset must load the GOT entry with addend 0
+# and add the offset separately (including offsets too large for add imm).
+
+export function l $tz_a_arr() {
+@start
+	%p =l add extern $fooarr, 8
+	%v =l load %p
+	ret %v
+}
+
+export function l $tz_a_big() {
+@start
+	%p =l add extern $foo, 5000
+	%v =l load %p
+	ret %v
+}
+
+# >>> driver
+# extern long tz_a_arr(void), tz_a_big(void);
+# long fooarr[4] = {5, 7, 9, 11};
+# long foo[1024] = {[625] = 77};
+# int main(void) {
+# 	if (tz_a_arr() != 7) return 1;
+# 	if (tz_a_big() != 77) return 2;
+# 	return 0;
+# }
+# <<<

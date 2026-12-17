@@ -1,0 +1,16 @@
+# Regression test: alias linkage must carry export; the driver calls
+# pubalias from another translation unit, requiring .globl.
+
+function w $target() {
+@start
+	ret 5
+}
+
+export alias "pubalias" "target"
+# local alias (no export) must not be emitted as .globl
+alias "loc_alias" "target"
+
+# >>> driver
+# extern int pubalias(void);
+# int main(void) { return pubalias() == 5 ? 0 : 1; }
+# <<<

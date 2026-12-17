@@ -1,0 +1,143 @@
+# Zehnix patch: i386 backend exerciser (w ops, 7-arg
+# cdecl/stack calls, l pair ops incl. div/rem helpers,
+# indexed addressing, volatile).  Also valid amd64 IL;
+# the i386 target is exercised with: qbe -t i386.
+
+export
+function w $sum7(w %a, w %b, w %c, w %d, w %e, w %f, w %g) {
+@start
+	%t1 =w add %a, %b
+	%t2 =w add %t1, %c
+	%t3 =w add %t2, %d
+	%t4 =w add %t3, %e
+	%t5 =w add %t4, %f
+	%t6 =w add %t5, %g
+	ret %t6
+}
+
+export
+function w $manyargs() {
+@start
+	%r =w call $sum7(w 1, w 2, w 3, w 4, w 5, w 6, w 7)
+	ret %r
+}
+
+# sum_{i=0}^{n-1} i via loop + phi
+export
+function w $sumto(w %n) {
+@start
+	jmp @loop
+@loop
+	%i =w phi @start 0, @body %inext
+	%s =w phi @start 0, @body %snext
+	%cmp =w csltw %i, %n
+	jnz %cmp, @body, @done
+@body
+	%snext =w add %s, %i
+	%inext =w add %i, 1
+	jmp @loop
+@done
+	ret %s
+}
+
+# l (64-bit) ops: (a + 5 - 2) << 3 | 1, checked in driver
+export
+function l $lops(l %a) {
+@start
+	%b =l add %a, 5
+	%c =l sub %b, 2
+	%d =l shl %c, 3
+	%e =l or %d, 1
+	ret %e
+}
+
+export
+function l $ldiv(l %a, l %b) {
+@start
+	%q =l udiv %a, %b
+	ret %q
+}
+
+export
+function l $lrem(l %a, l %b) {
+@start
+	%r =l urem %a, %b
+	ret %r
+}
+
+export
+function w $lcmp(l %a, l %b) {
+@start
+	%c =w csltl %a, %b
+	ret %c
+}
+
+# array sum through w pointers: base + index*4 addressing.
+# p points at ints; n elements.
+export
+function w $arrsum(l %p, w %n) {
+@start
+	jmp @loop
+@loop
+	%i =w phi @start 0, @body %inext
+	%s =w phi @start 0, @body %snext
+	%cmp =w csltw %i, %n
+	jnz %cmp, @body, @done
+@body
+	%il =l extuw %i
+	%off =l shl %il, 2
+	%addr =l add %p, %off
+	%v =w loadsw %addr
+	%snext =w add %s, %v
+	%inext =w add %i, 1
+	jmp @loop
+@done
+	ret %s
+}
+
+# volatile: unused volatile load, volatile load/store pair
+# through an aliasing pointer must take effect in order.
+export
+function w $voltest(l %p, l %q) {
+@start
+	%dead =w loadsw volatile %p
+	storew 1, %p
+	storew volatile 2, %q
+	%x =w loadsw volatile %p
+	%y =w add %x, 10
+	storew volatile %y, %p
+	%z =w loadsw %q
+	ret %z
+}
+
+# >>> driver
+# #include <stdint.h>
+# extern int manyargs(void);
+# extern int sumto(int);
+# extern uint64_t lops(uint64_t);
+# extern uint64_t ldiv(uint64_t, uint64_t);
+# extern uint64_t lrem(uint64_t, uint64_t);
+# extern int lcmp(uint64_t, uint64_t);
+# extern int arrsum(uint64_t, int);
+# extern int voltest(uint64_t, uint64_t);
+# #define P(p) ((uint64_t)(uintptr_t)(p))
+# int main() {
+# 	int arr[] = {5, -3, 10, 7};
+# 	int x = 0, y = 0;
+# 	if (manyargs() != 28) return 1;
+# 	if (sumto(10) != 45 || sumto(0) != 0 || sumto(1) != 0) return 2;
+# 	if (lops(10000000000ULL) != ((10000000000ULL + 3) << 3 | 1)) return 3;
+# 	if (ldiv(10000000000ULL, 7) != 10000000000ULL / 7) return 4;
+# 	if (lrem(10000000000ULL, 7) != 10000000000ULL % 7) return 5;
+# 	if (ldiv(123, 10000000000ULL) != 0) return 6;
+# 	if (lrem(123, 10000000000ULL) != 123) return 7;
+# 	if (lcmp(5, 5) != 0) return 8;
+# 	if (lcmp(-1LL, 1) != 1) return 9;
+# 	if (lcmp(0x100000000ULL, 5) != 0) return 10;
+# 	if (arrsum(P(arr), 4) != 19) return 11;
+# 	if (voltest(P(&x), P(&y)) != 2) return 12;
+# 	x = 0;
+# 	if (voltest(P(&x), P(&x)) != 12 || x != 12) return 13;
+# 	return 0;
+# }
+# <<<

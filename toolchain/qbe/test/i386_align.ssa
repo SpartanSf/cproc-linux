@@ -1,0 +1,29 @@
+# skip amd64_sysv amd64_apple amd64_win arm64 arm64_apple rv64
+# Regression: i386 calls must have %esp 16-byte aligned before call so a
+# SysV/SSE callee may use aligned stack stores (movaps to (%esp)).
+
+export function w $tz_i_call(w %a, w %b, w %c) {
+@start
+	%r =w call $tz_i_ext(w %a, w %b, w %c)
+	ret %r
+}
+
+# >>> driver
+# extern int tz_i_call(int,int,int);
+# __asm__(
+# ".text\n"
+# ".globl tz_i_ext\n"
+# ".type tz_i_ext,@function\n"
+# "tz_i_ext:\n"
+# "\tsubl $28, %esp\n"
+# "\tmovaps %xmm0, (%esp)\n"
+# "\tmovl 32(%esp), %eax\n"
+# "\taddl 36(%esp), %eax\n"
+# "\taddl 40(%esp), %eax\n"
+# "\taddl $28, %esp\n"
+# "\tret\n"
+# ".size tz_i_ext,.-tz_i_ext\n");
+# int main(void) {
+# 	return tz_i_call(1, 2, 3) == 6 ? 0 : 1;
+# }
+# <<<

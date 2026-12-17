@@ -1,0 +1,56 @@
+# Cproc-Linux licensing overview
+
+**Cproc-Linux** is a fork and toolchain integration built on upstream
+[cproc] and [QBE], with a standalone `cpp`, custom x86_64/ELF binutils
+replacements, and a GCC-free Linux kernel build path. This file summarizes the
+licensing of the combined project; it does **not** replace any component's
+license file.
+
+## Components and licenses
+
+| Component | Location | License | Full text |
+|---|---|---|---|
+| cproc C compiler frontend (with fork modifications) | `toolchain/cproc/` | ISC | `toolchain/cproc/LICENSE` |
+| QBE compiler backend (with fork modifications) | `toolchain/qbe/` | MIT | `toolchain/qbe/LICENSE` |
+| Standalone `cpp`, replacement binutils, project tooling, tests, docs, brand assets | `toolchain/cpp/`, `toolchain/binutils/`, `tools/`, `tests/`, `docs/`, `assets/` | See notices | `THIRD_PARTY_NOTICES.md` |
+
+The upstream cproc license (ISC, Copyright © 2019-2026 Michael Forney) includes
+the MIT notice for the musl-derived `tree.c` and notices for upstream test
+files; the upstream QBE license (MIT, © 2015-2026 Quentin Carbonneaux) is kept
+verbatim in `toolchain/qbe/LICENSE`. Do not remove or replace those files.
+
+No Linux kernel source tree is bundled in this release. Kernel configuration
+files under `configs/` are intended for use with a separately obtained Linux
+kernel source tree, which is licensed separately under GPL-2.0-only and is not
+relicensed by this project.
+
+## Fork additions
+
+Unless a file states otherwise, original additions made by this fork and its
+project tooling are provided under the ISC License, the same permissive terms
+as cproc:
+
+```text
+Copyright © 2026 Cproc-Linux contributors
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+```
+
+Files originating from the Zehnix codebase lineage (see
+`THIRD_PARTY_NOTICES.md` and `docs/attribution.md`) retain their Zehnix
+attribution; this project does not assert a replacement license for those
+files. Always consult the per-component license files and notices before
+redistributing.
+
+[cproc]: https://git.sr.ht/~mcf/cproc
+[QBE]: https://c9x.me/compile/

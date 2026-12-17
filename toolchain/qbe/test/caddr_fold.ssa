@@ -1,0 +1,27 @@
+# skip amd64_apple amd64_win arm64 arm64_apple rv64 i386
+# Regression: a huge folded symbol offset must materialize its constant
+# before the add that uses it (emit() prepends) and must not leave an
+# uninitialized register in the generated code.
+
+export function l $tz_fold() {
+@start
+	%p =l add extern $tz_var, 2147483648
+	ret %p
+}
+
+# >>> driver
+# extern char tz_var[];
+# extern char *tz_fold(void);
+# char tz_var[8];
+# static char *call_bad(void) {
+# 	char *r;
+# 	__asm__ volatile("movq $0x1122334455667788, %%rcx\n\tcall *%1"
+# 		: "=a"(r) : "r"(tz_fold) : "rcx", "rdi", "rsi", "rdx",
+# 		  "r8", "r9", "r10", "r11", "memory");
+# 	return r;
+# }
+# int main(void) {
+# 	if (call_bad() != tz_var + 2147483648L) return 1;
+# 	return 0;
+# }
+# <<<

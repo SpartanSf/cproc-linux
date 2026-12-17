@@ -1,0 +1,31 @@
+# Regression test for extuw of a 32-bit value: the extuw->uwcopy
+# peephole is x86-only and arm64/rv64 must still compile Oextuw.
+# Also checks that the 32-bit add wraps before zero extension.
+
+export function l $ext_add(w %x) {
+@start
+	%r =w add %x, 3
+	%e =l extuw %r
+	ret %e
+}
+
+export function l $ext_ub(w %x) {
+@start
+	%r =w xor %x, 255
+	%e =l extuw %r
+	ret %e
+}
+
+# >>> driver
+# extern unsigned long ext_add(unsigned);
+# extern unsigned long ext_ub(unsigned);
+# int main(void) {
+# 	if (ext_add(0xffffffffu) != 2ul)
+# 		return 1;
+# 	if (ext_add(10u) != 13ul)
+# 		return 2;
+# 	if (ext_ub(0xffffffffu) != 0xffffff00ul)
+# 		return 3;
+# 	return 0;
+# }
+# <<<

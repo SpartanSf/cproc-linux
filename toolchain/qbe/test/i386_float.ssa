@@ -1,0 +1,100 @@
+# skip amd64_sysv amd64_apple amd64_win arm64 arm64_apple rv64
+# Regression: i386 soft-float double neg must preserve the low word,
+# and float comparisons must compare after the helper call with the
+# ordered/unordered and NaN semantics of zeh_fcmpd (-1/0/1, 2 unordered).
+
+export function l $tz_i_neg(l %x) {
+@start
+	%d =d cast %x
+	%y =d neg %d
+	%r =l cast %y
+	ret %r
+}
+
+export function w $tz_i_eq(d %a, d %b) {
+@start
+	%c =w ceqd %a, %b
+	ret %c
+}
+
+export function w $tz_i_ne(d %a, d %b) {
+@start
+	%c =w cned %a, %b
+	ret %c
+}
+
+export function w $tz_i_lt(d %a, d %b) {
+@start
+	%c =w cltd %a, %b
+	ret %c
+}
+
+export function w $tz_i_le(d %a, d %b) {
+@start
+	%c =w cled %a, %b
+	ret %c
+}
+
+export function w $tz_i_gt(d %a, d %b) {
+@start
+	%c =w cgtd %a, %b
+	ret %c
+}
+
+export function w $tz_i_ge(d %a, d %b) {
+@start
+	%c =w cged %a, %b
+	ret %c
+}
+
+export function w $tz_i_ord(d %a, d %b) {
+@start
+	%c =w cod %a, %b
+	ret %c
+}
+
+export function w $tz_i_uo(d %a, d %b) {
+@start
+	%c =w cuod %a, %b
+	ret %c
+}
+
+# >>> driver
+# #include <stdint.h>
+# int zeh_fcmpd(uint64_t a, uint64_t b) {
+# 	union { uint64_t u; double d; } x, y;
+# 	x.u = a; y.u = b;
+# 	if (x.d != x.d || y.d != y.d) return 2;
+# 	if (x.d < y.d) return -1;
+# 	if (x.d > y.d) return 1;
+# 	return 0;
+# }
+# extern uint64_t tz_i_neg(uint64_t);
+# extern int tz_i_eq(double,double), tz_i_ne(double,double);
+# extern int tz_i_lt(double,double), tz_i_le(double,double);
+# extern int tz_i_gt(double,double), tz_i_ge(double,double);
+# extern int tz_i_ord(double,double), tz_i_uo(double,double);
+# int main(void) {
+# 	uint64_t pats[5] = {0ULL, 0x8000000000000000ULL,
+# 		0x3ff0000000000000ULL, 0xbff0000000000000ULL,
+# 		0x7ff8000000000001ULL};
+# 	for (int i = 0; i < 5; i++)
+# 		if (tz_i_neg(pats[i]) != (pats[i] ^ 0x8000000000000000ULL))
+# 			return 1 + i;
+# 	double one = 1.0, two = 2.0;
+# 	union { uint64_t u; double d; } nan;
+# 	nan.u = 0x7ff8000000000000ULL;
+# 	if (tz_i_eq(one, one) != 1 || tz_i_eq(one, two) != 0) return 10;
+# 	if (tz_i_eq(nan.d, one) != 0 || tz_i_ne(nan.d, one) != 1) return 11;
+# 	if (tz_i_ne(one, two) != 1 || tz_i_ne(one, one) != 0) return 12;
+# 	if (tz_i_lt(one, two) != 1 || tz_i_lt(one, one) != 0) return 13;
+# 	if (tz_i_le(one, one) != 1 || tz_i_le(two, one) != 0) return 14;
+# 	if (tz_i_gt(two, one) != 1 || tz_i_gt(one, one) != 0) return 15;
+# 	if (tz_i_ge(one, one) != 1 || tz_i_ge(one, two) != 0) return 16;
+# 	if (tz_i_lt(nan.d, one) != 0 || tz_i_le(nan.d, one) != 0) return 17;
+# 	if (tz_i_gt(nan.d, one) != 0 || tz_i_ge(nan.d, one) != 0) return 18;
+# 	if (tz_i_ord(one, two) != 1 || tz_i_ord(nan.d, one) != 0) return 19;
+# 	if (tz_i_uo(one, two) != 0 || tz_i_uo(nan.d, one) != 1) return 20;
+# 	return 0;
+# }
+# <<<

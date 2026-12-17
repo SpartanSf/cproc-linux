@@ -1,0 +1,18 @@
+# skip arm64 arm64_apple rv64 amd64_win amd64_apple i386
+# Regression test: top-level rawasm after .rodata data must be emitted
+# in .text (not left in .rodata) so its label is executable code.
+
+section ".rodata" "a"
+data $x = align 4 { w 1 }
+rawasm "\t.globl rawadd\nrawadd:\n\tmovl $7, %eax\n\tret\n"
+
+export function w $main() {
+@start
+	%r =w call $rawadd()
+	%ok =w ceqw %r, 7
+	jnz %ok, @ok, @bad
+@ok
+	ret 0
+@bad
+	ret 1
+}

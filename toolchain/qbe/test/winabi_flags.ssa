@@ -1,0 +1,23 @@
+# Regression: amd64_win flag liveness scan must mark zero-copy emissions
+# as flag-clobbering when a branch consumes flags.  Also runs on other
+# amd64 targets.
+
+export function w $tz_wf(w %a, w %b) {
+@start
+	%c =w ceqw %a, %b
+	%z =w copy 0
+	jnz %c, @t, @e
+@t
+	ret %z
+@e
+	ret 1
+}
+
+# >>> driver
+# extern int tz_wf(int, int);
+# int main(void) {
+# 	if (tz_wf(3, 3) != 0) return 1;
+# 	if (tz_wf(3, 4) != 1) return 2;
+# 	return 0;
+# }
+# <<<

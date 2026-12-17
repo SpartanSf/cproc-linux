@@ -1,0 +1,189 @@
+# Regression: amd64 fused (x << y)==0 to shift flags even when the
+# masked shift count is zero (x86 shifts leave flags unchanged).
+# Variable and immediate shifts, w/l, logical and arithmetic.
+
+export function w $tz_wshr(w %x, w %y) {
+@start
+	%s =w shr %x, %y
+	%c =w ceqw %s, 0
+	jnz %c, @z, @n
+@z
+	ret 1
+@n
+	ret 2
+}
+
+export function w $tz_wshl(w %x, w %y) {
+@start
+	%s =w shl %x, %y
+	%c =w ceqw %s, 0
+	jnz %c, @z, @n
+@z
+	ret 1
+@n
+	ret 2
+}
+
+export function w $tz_wsar(w %x, w %y) {
+@start
+	%s =w sar %x, %y
+	%c =w ceqw %s, 0
+	jnz %c, @z, @n
+@z
+	ret 1
+@n
+	ret 2
+}
+
+export function w $tz_lshr(l %x, w %y) {
+@start
+	%s =l shr %x, %y
+	%c =w ceql %s, 0
+	jnz %c, @z, @n
+@z
+	ret 1
+@n
+	ret 2
+}
+
+export function w $tz_lshl(l %x, w %y) {
+@start
+	%s =l shl %x, %y
+	%c =w ceql %s, 0
+	jnz %c, @z, @n
+@z
+	ret 1
+@n
+	ret 2
+}
+
+export function w $tz_lsar(l %x, w %y) {
+@start
+	%s =l sar %x, %y
+	%c =w ceql %s, 0
+	jnz %c, @z, @n
+@z
+	ret 1
+@n
+	ret 2
+}
+
+export function w $tz_wshr0(w %x) {
+@start
+	%s =w shr %x, 0
+	%c =w ceqw %s, 0
+	jnz %c, @z, @n
+@z
+	ret 1
+@n
+	ret 2
+}
+
+export function w $tz_lshr0(l %x) {
+@start
+	%s =l shr %x, 0
+	%c =w ceql %s, 0
+	jnz %c, @z, @n
+@z
+	ret 1
+@n
+	ret 2
+}
+
+export function w $tz_lshl0(l %x) {
+@start
+	%s =l shl %x, 0
+	%c =w ceql %s, 0
+	jnz %c, @z, @n
+@z
+	ret 1
+@n
+	ret 2
+}
+
+export function w $tz_wshri3(w %x) {
+@start
+	%s =w shr %x, 3
+	%c =w ceqw %s, 0
+	jnz %c, @z, @n
+@z
+	ret 1
+@n
+	ret 2
+}
+
+export function w $tz_wshr_direct(w %x, w %y) {
+@start
+	%s =w shr %x, %y
+	jnz %s, @n, @z
+@z
+	ret 1
+@n
+	ret 2
+}
+
+export function w $tz_lshl_direct(l %x, w %y) {
+@start
+	%s =l shl %x, %y
+	jnz %s, @n, @z
+@z
+	ret 1
+@n
+	ret 2
+}
+
+export function w $tz_wsar_direct(w %x, w %y) {
+@start
+	%s =w sar %x, %y
+	jnz %s, @n, @z
+@z
+	ret 1
+@n
+	ret 2
+}
+
+# >>> driver
+# extern int tz_wshr(unsigned, unsigned), tz_wshl(unsigned, unsigned);
+# extern int tz_wsar(int, unsigned);
+# extern int tz_lshr(unsigned long, unsigned), tz_lshl(unsigned long, unsigned);
+# extern int tz_lsar(long, unsigned);
+# extern int tz_wshr0(unsigned), tz_lshr0(unsigned long);
+# extern int tz_lshl0(unsigned long), tz_wshri3(unsigned);
+# extern int tz_wshr_direct(unsigned, unsigned);
+# extern int tz_lshl_direct(unsigned long, unsigned);
+# extern int tz_wsar_direct(int, unsigned);
+# int main(void) {
+# 	if (tz_wshr(1, 0) != 2) return 1;
+# 	if (tz_wshr(1, 1) != 1) return 2;
+# 	if (tz_wshr(1, 31) != 1) return 3;
+# 	if (tz_wshr(0x80000000u, 31) != 2) return 4;
+# 	if (tz_wshr(0, 0) != 1) return 5;
+# 	if (tz_wshl(1, 0) != 2) return 6;
+# 	if (tz_wshl(1, 1) != 2) return 7;
+# 	if (tz_wshl(0x80000000u, 1) != 1) return 8;
+# 	if (tz_wsar(-1, 0) != 2) return 9;
+# 	if (tz_wsar(1, 31) != 1) return 10;
+# 	if (tz_lshr(1UL, 0) != 2) return 11;
+# 	if (tz_lshr(1UL, 1) != 1) return 12;
+# 	if (tz_lshr(1UL, 63) != 1) return 13;
+# 	if (tz_lshr(0x8000000000000000UL, 63) != 2) return 14;
+# 	if (tz_lshl(1UL, 0) != 2) return 15;
+# 	if (tz_lshl(0x8000000000000000UL, 1) != 1) return 16;
+# 	if (tz_lsar(-1L, 0) != 2) return 17;
+# 	if (tz_lsar(1L, 63) != 1) return 18;
+# 	if (tz_wshr0(1) != 2) return 19;
+# 	if (tz_wshr0(0) != 1) return 20;
+# 	if (tz_lshr0(1UL) != 2) return 21;
+# 	if (tz_lshl0(1UL) != 2) return 22;
+# 	if (tz_wshri3(0) != 1) return 23;
+# 	if (tz_wshri3(16) != 2) return 24;
+# 	if (tz_wshri3(32) != 2) return 25;
+# 	if (tz_wshr_direct(1, 0) != 2) return 26;
+# 	if (tz_wshr_direct(1, 1) != 1) return 27;
+# 	if (tz_lshl_direct(1UL, 0) != 2) return 28;
+# 	if (tz_lshl_direct(0x8000000000000000UL, 1) != 1) return 29;
+# 	if (tz_wsar_direct(-1, 0) != 2) return 30;
+# 	if (tz_wsar_direct(1, 31) != 1) return 31;
+# 	return 0;
+# }
+# <<<

@@ -1,0 +1,20 @@
+# Generated build, test, and boot-log outputs
+/build/
+/logs/
+/tools/cc-cproc
+
+# Python caches / transient files
+__pycache__/
+*.pyc
+*.o
+*.d
+*.cmd
+*.tmp
+
+# Local editor/backup files
+*.bak
+*~
+.DS_Store
+a.out
+*.gcda
+*.gcno

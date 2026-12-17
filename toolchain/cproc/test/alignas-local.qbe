@@ -1,0 +1,8 @@
+export
+function w $main() {
+@start.1
+	%.1 =l alloc16 1
+@body.2
+	%.2 =l urem %.1, 16
+	ret %.2
+}

@@ -1,0 +1,22 @@
+export
+function $f() {
+@start.1
+@body.2
+	%.1 =l loadl $.Lb.3
+	storel %.1, $.La.2
+	%.2 =l add $.Lb.3, 8
+	%.3 =l add $.La.2, 8
+	%.4 =l loadl %.2
+	storel %.4, %.3
+	%.5 =l add $.Lb.3, 16
+	%.6 =l add $.La.2, 16
+	%.7 =l loadl %.5
+	storel %.7, %.6
+	%.8 =l add $.Lb.3, 24
+	%.9 =l add $.La.2, 24
+	%.10 =l loadl %.8
+	storel %.10, %.9
+	ret
+}
+data $.Lb.3 = align 8 { z 32 }
+data $.La.2 = align 8 { z 32 }

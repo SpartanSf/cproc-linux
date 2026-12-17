@@ -1,0 +1,21 @@
+export
+function w $main() {
+@start.1
+@body.2
+	jmp @switch_cond.3
+@switch_case.5
+	ret 1
+@switch_case.6
+	ret 0
+@switch_cond.3
+	%.1 =w ceql 1249835483136, 0
+	jnz %.1, @switch_case.5, @switch_ne.8
+@switch_ne.8
+	%.2 =w cultl 1249835483136, 0
+	jnz %.2, @switch_join.4, @switch_gt.7
+@switch_gt.7
+	%.3 =w ceql 1249835483136, 1249835483136
+	jnz %.3, @switch_case.6, @switch_join.4
+@switch_join.4
+	ret 2
+}

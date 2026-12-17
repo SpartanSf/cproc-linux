@@ -1,0 +1,36 @@
+# skip i386
+# Regression test: extuw(cast s->w) must zero-extend the upper 32 bits.
+# On amd64, cast from float emits a 64-bit movq from xmm, whose upper
+# half can be dirty; the peephole must not replace extuw with a dropped
+# uwcopy when the defining op is Ocast.
+
+export function l $cast_extuw(s %x) {
+@start
+	%r =w cast %x
+	%e =l extuw %r
+	ret %e
+}
+
+# >>> driver
+# #include <string.h>
+# extern unsigned long cast_extuw(float);
+# #if defined(__x86_64__)
+# __asm__(
+# ".text\n"
+# ".globl call_cast_extuw_dirty\n"
+# "call_cast_extuw_dirty:\n"
+# "\tmovq %rdi, %xmm0\n"
+# "\tcall cast_extuw\n"
+# "\tret\n"
+# );
+# extern unsigned long call_cast_extuw_dirty(unsigned long);
+# #endif
+# int main(void) {
+# #if defined(__x86_64__)
+# 	unsigned long dirty = 0xdeadbeef3f800000UL; /* 1.0f, dirty high half */
+# 	if (call_cast_extuw_dirty(dirty) != 0x3f800000UL)
+# 		return 1;
+# #endif
+# 	return 0;
+# }
+# <<<

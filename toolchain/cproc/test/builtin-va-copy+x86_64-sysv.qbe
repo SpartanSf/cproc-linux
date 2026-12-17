@@ -1,0 +1,60 @@
+export
+function $f1() {
+@start.1
+@body.2
+	%.1 =l loadl $.Lb.3
+	storel %.1, $.La.2
+	%.2 =l add $.Lb.3, 8
+	%.3 =l add $.La.2, 8
+	%.4 =l loadl %.2
+	storel %.4, %.3
+	%.5 =l add $.Lb.3, 16
+	%.6 =l add $.La.2, 16
+	%.7 =l loadl %.5
+	storel %.7, %.6
+	ret
+}
+data $.Lb.3 = align 8 { z 24 }
+data $.La.2 = align 8 { z 24 }
+export
+function $f2(l %.8) {
+@start.3
+	%.9 =l alloc8 8
+	storel %.8, %.9
+@body.4
+	%.10 =l loadl %.9
+	%.11 =l loadl %.10
+	storel %.11, $.La.5
+	%.12 =l add %.10, 8
+	%.13 =l add $.La.5, 8
+	%.14 =l loadl %.12
+	storel %.14, %.13
+	%.15 =l add %.10, 16
+	%.16 =l add $.La.5, 16
+	%.17 =l loadl %.15
+	storel %.17, %.16
+	ret
+}
+data $.La.5 = align 8 { z 24 }
+export
+function $f3(l %.18, l %.20) {
+@start.5
+	%.19 =l alloc8 8
+	storel %.18, %.19
+	%.21 =l alloc8 8
+	storel %.20, %.21
+@body.6
+	%.22 =l loadl %.21
+	%.23 =l loadl %.19
+	%.24 =l loadl %.22
+	storel %.24, %.23
+	%.25 =l add %.22, 8
+	%.26 =l add %.23, 8
+	%.27 =l loadl %.25
+	storel %.27, %.26
+	%.28 =l add %.22, 16
+	%.29 =l add %.23, 16
+	%.30 =l loadl %.28
+	storel %.30, %.29
+	ret
+}

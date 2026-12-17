@@ -1,0 +1,62 @@
+export
+function w $f1(w %.1, l %.3) {
+@start.1
+	%.2 =l alloc4 4
+	storew %.1, %.2
+	%.4 =l alloc8 8
+	storel %.3, %.4
+@body.2
+	%.5 =w vaarg %.4
+	ret %.5
+}
+export
+function w $f2(w %.6, ...) {
+@start.3
+	%.7 =l alloc4 4
+	storew %.6, %.7
+	%.8 =l alloc4 4
+	%.9 =l alloc8 8
+@body.4
+	vastart %.9
+	%.10 =w loadw %.7
+	%.11 =l loadl %.9
+	%.12 =w call extern $f1(w %.10, l %.11)
+	storew %.12, %.8
+	%.13 =l loadl %.9
+	%.14 =w loadw %.8
+	ret %.14
+}
+export
+function $f3(w %.15, ...) {
+@start.5
+	%.16 =l alloc4 4
+	storew %.15, %.16
+	%.17 =l alloc8 8
+@body.6
+	vastart %.17
+@while_cond.7
+	%.18 =w loadw %.16
+	jnz %.18, @while_body.8, @while_join.9
+@while_body.8
+	%.19 =w vaarg %.17
+	%.20 =s vaarg %.17
+	%.21 =l vaarg %.17
+	%.22 =w loadw %.16
+	%.23 =w sub %.22, 1
+	storew %.23, %.16
+	jmp @while_cond.7
+@while_join.9
+	%.24 =l loadl %.17
+	ret
+}
+export
+function $f4(...) {
+@start.10
+	%.25 =l alloc8 8
+@body.11
+	vastart %.25
+	%.26 =d vaarg %.25
+	%.27 =w vaarg %.25
+	%.28 =l loadl %.25
+	ret
+}

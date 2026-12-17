@@ -1,0 +1,17 @@
+# Regression test: deferred function emission must still use each
+# function's parse-time debug file id for .loc (IL-only: inspect that
+# f emits .loc 1 10 and g emits .loc 2 20).
+
+dbgfile "a.c"
+export function w $f() {
+@start
+	dbgloc 10
+	ret 1
+}
+
+dbgfile "b.c"
+export function w $main() {
+@start
+	dbgloc 20
+	ret 0
+}

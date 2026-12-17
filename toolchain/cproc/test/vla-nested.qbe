@@ -1,0 +1,44 @@
+export
+function w $f(w %.1) {
+@start.1
+	%.2 =l alloc4 4
+	storew %.1, %.2
+@body.2
+	%.3 =w loadw extern $l
+	%.4 =w loadw %.2
+	%.5 =w add %.3, %.4
+	storew %.5, extern $l
+	%.6 =w loadw %.2
+	ret %.6
+}
+export
+function w $main() {
+@start.3
+	%.7 =l alloc4 4
+	%.14 =l alloc8 %.13
+@body.4
+	storew 0, %.7
+	%.8 =w call extern $f(w 3)
+	%.9 =l extsw %.8
+	%.10 =l mul %.9, 4
+	%.11 =w call extern $f(w 2)
+	%.12 =l extsw %.11
+	%.13 =l mul %.12, 8
+	%.15 =w loadw %.7
+	%.16 =w loadw extern $l
+	%.17 =w cnew %.16, 5
+	%.18 =w add %.15, %.17
+	storew %.18, %.7
+	%.19 =w loadw %.7
+	%.20 =w cnel %.13, 16
+	%.21 =w add %.19, %.20
+	storew %.21, %.7
+	%.22 =w loadw %.7
+	%.23 =l loadl %.14
+	%.24 =w cnel %.10, 12
+	%.25 =w add %.22, %.24
+	storew %.25, %.7
+	%.26 =w loadw %.7
+	ret %.26
+}
+export data $l = align 4 { z 4 }

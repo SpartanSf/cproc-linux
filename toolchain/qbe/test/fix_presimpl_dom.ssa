@@ -1,0 +1,25 @@
+# Regression test for presimpl constant branch folding on non-SSA IL.
+# %x has two definitions; the branch in @use must not be folded from
+# the first definition (which turned the loop into an infinite loop).
+
+export function w $f() {
+@start
+	jmp @def1
+@def1
+	%x =w copy 0
+	jmp @use
+@use
+	jnz %x, @T, @F
+@F
+	jmp @def2
+@def2
+	%x =w copy 1
+	jmp @use
+@T
+	ret 1
+}
+
+# >>> driver
+# extern int f(void);
+# int main(void) { return f() == 1 ? 0 : 1; }
+# <<<
