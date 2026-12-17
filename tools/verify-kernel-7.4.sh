@@ -11,7 +11,7 @@
 # small GCC-dialect wrapper for Linux 7.4's version probe/flags.  The
 # kernel tree, logs, initramfs and QEMU boot log live under build/.
 #
-# Host gcc is used only for the static initramfs smoke-test userspace
+# Host C compiler is used only for the static initramfs smoke-test userspace
 # binaries.  During kernel configuration and kernel/host-tool builds the
 # fake gcc/cc/g++/clang wrappers in build/linux74-work/fakebin plus
 # CPROC_GCC=/bin/false verify that no host compiler is invoked.
@@ -30,8 +30,10 @@ BOOTRC=$ROOT/build/boot-7.4-rc7.rc
 INITRD=$WORK/initramfs/initramfs.cpio
 SUMMARY=$WORK/verify-kernel-7.4-summary.txt
 JOBS=$(nproc 2>/dev/null || echo 1)
-HOST_CC=${HOST_CC:-gcc}
-HOST_CC_PATH=$(command -v "$HOST_CC" 2>/dev/null || true)
+# The static host libc is only needed for the initramfs smoke binaries.
+# HOSTCC is the canonical variable; HOST_CC is accepted for compatibility.
+HOSTCC=${HOSTCC:-${HOST_CC:-gcc}}
+HOSTCC_PATH=$(command -v "$HOSTCC" 2>/dev/null || true)
 CPROC_AS="$ROOT/build/binutils/bin/as"
 
 fail() {
@@ -39,7 +41,16 @@ fail() {
 	exit 1
 }
 
-[ -n "$HOST_CC_PATH" ] || fail "missing host C compiler ($HOST_CC) for initramfs smoke binaries"
+[ -n "$HOSTCC_PATH" ] ||
+	fail "missing host C compiler '$HOSTCC' (static initramfs smoke binaries)"
+static_probe=$(mktemp "${TMPDIR:-/tmp}/cproc-static-XXXXXX")
+printf '#include <stdio.h>\nint main(void){return 0;}\n' > "$static_probe"
+if ! "$HOSTCC_PATH" -static -x c -o "$static_probe.bin" "$static_probe" \
+	>/dev/null 2>&1; then
+	rm -f "$static_probe" "$static_probe.bin"
+	fail "host C compiler '$HOSTCC' cannot link -static; install a static host libc"
+fi
+rm -f "$static_probe" "$static_probe.bin"
 for tool in make tar gzip sha256sum patch qemu-system-x86_64 timeout; do
 	command -v "$tool" >/dev/null 2>&1 || fail "missing required tool: $tool"
 done
@@ -79,11 +90,16 @@ echo "sha256 check: OK"
 # also drops flags cproc rejects, defines __cproc__ for assembly files,
 # logs invocations, and uses the shared replacement as.
 cat > "$WORK/cc-cproc-74" <<'__WRAPPER74__'
-#!/bin/bash
+#!/bin/sh
+# POSIX shell wrapper around the shared cc-cproc for Linux 7.4.
 WORK=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$WORK/../.." && pwd)
 REAL="$ROOT/tools/cc-cproc"
 LOG="$WORK/cc-calls.log"
+
+quote() {
+	printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
 
 if [ "$#" -eq 5 ] && [ "$1" = "-E" ] && [ "$2" = "-P" ] && \
    [ "$3" = "-x" ] && [ "$4" = "c" ] && [ "$5" = "-" ]; then
@@ -100,23 +116,27 @@ if [ "$#" -eq 5 ] && [ "$1" = "-E" ] && [ "$2" = "-P" ] && \
 	exit "$rc"
 fi
 
-args=()
+LIST=
+add() {
+	LIST="$LIST $(quote "$1")"
+}
 is_asm=0
 for a in "$@"; do
 	case "$a" in
-		*.S) is_asm=1; args+=("$a") ;;
+		*.S) is_asm=1; add "$a" ;;
 		-fms-extensions|-fms-anonymous-structs|-mno-sse4a|-mskip-rax-setup|-march=x86-64|-mtune=generic|-fpic) ;;
-		*) args+=("$a") ;;
+		*) add "$a" ;;
 	esac
 done
 if [ "$is_asm" = 1 ]; then
-	args+=("-D__cproc__=1")
+	add -D__cproc__=1
 fi
-printf '%s\n' "${args[*]}" >> "$LOG"
+eval "set -- $LIST"
+printf '%s\n' "$*" >> "$LOG"
 if [ -z "${CPROC_AS:-}" ]; then
 	export CPROC_AS="$ROOT/build/binutils/bin/as"
 fi
-exec "$REAL" "${args[@]}"
+exec "$REAL" "$@"
 __WRAPPER74__
 chmod +x "$WORK/cc-cproc-74"
 
@@ -151,13 +171,17 @@ done
 chmod +x "$WORK/fakebin/gcc"
 : > "$WORK/fake-gcc-calls.log"
 : > "$WORK/cc-calls.log"
-rm -f "$WORK/compile-results.tsv"
+RECORD=$WORK/compile-results.tsv
+rm -f "$RECORD"
 
 ORIG_PATH=$PATH
 export PATH="$ROOT/build/binutils/path:$WORK/fakebin:$PATH"
 export CC="$WORK/cc-cproc-74"
 export HOSTCC="$WORK/cc-cproc-74"
-export CPROC_FALLBACK=
+# CPROC_GCC=/bin/false makes any fallback attempt fail loudly; the record
+# file proves every C compile was handled by cproc (0 errors/fallbacks).
+export CPROC_FALLBACK=1
+export CPROC_RECORD="$RECORD"
 export CPROC_GCC=/bin/false
 export CPROC_AS
 export HOSTCFLAGS="-D__GNUC__=4 -D__GNUC_MINOR__=2 -D__GNUC_PATCHLEVEL__=0"
@@ -188,16 +212,53 @@ build_seconds=$(( $(date +%s) - build_start ))
 [ -f "$KDIR/arch/x86/boot/bzImage" ] || fail "bzImage not produced"
 [ -f "$KDIR/vmlinux" ] || fail "vmlinux not produced"
 
+# --- 3b. per-file compile record and no-fallback gates --------------------
+# CPROC_RECORD is written by tools/cc-cproc for every C compile.  A missing
+# or empty record means the build did not use the recorded path, so it cannot
+# support a GCC-free claim.
+[ -s "$RECORD" ] || fail "no cc-cproc compile records at $RECORD"
+record_total=$(wc -l < "$RECORD" | tr -d ' ')
+record_ok=$(awk -F '\t' '$1=="cproc" && $2=="ok" {n++} END {print n+0}' "$RECORD")
+record_err=$(awk -F '\t' '$1=="cproc" && $2=="error" {n++} END {print n+0}' "$RECORD")
+record_fb=$(awk -F '\t' '$1=="gcc-fallback" {n++} END {print n+0}' "$RECORD")
+record_bad=$(awk -F '\t' '
+	($1=="cproc" && $2!="ok" && $2!="error") ||
+	($1=="gcc-fallback" && $2!="ok" && $2!="error") ||
+	($1!="cproc" && $1!="gcc-fallback") {n++}
+	END {print n+0}' "$RECORD")
+[ "$record_ok" -gt 0 ] || fail "compile record has no cproc ok rows ($RECORD)"
+[ "$record_err" -eq 0 ] || {
+	grep -E '^cproc[[:space:]]+error' "$RECORD" >&2 || true
+	fail "compile record reports $record_err cproc error rows"
+}
+[ "$record_fb" -eq 0 ] || {
+	grep -E '^gcc-fallback' "$RECORD" >&2 || true
+	fail "compile record reports $record_fb gcc-fallback rows"
+}
+[ "$record_bad" -eq 0 ] || fail "compile record has $record_bad malformed rows"
+[ "$record_ok" -eq "$record_total" ] || fail "compile record accounting: $record_ok ok of $record_total rows"
+if [ -s "$WORK/fake-gcc-calls.log" ]; then
+	cat "$WORK/fake-gcc-calls.log" >&2
+	fail "a forbidden host compiler wrapper was invoked during the kernel build"
+fi
+if grep -q 'falling back to gcc' "$BUILDLOG"; then
+	grep -n 'falling back to gcc' "$BUILDLOG" >&2 || true
+	fail "kernel build log contains a gcc fallback"
+fi
+
 # --- 4. private smoke-test initramfs -------------------------------------
 # Restore the host PATH (without the private as/ld or fake compiler wrappers)
-# for the host-gcc userspace smoke-test binaries.
+# for the static host-cc userspace smoke-test binaries, and point HOSTCC back
+# at the real host compiler for mk-initramfs/SIMD helpers.
 export PATH="$ORIG_PATH"
+export HOSTCC="$HOSTCC_PATH"
+unset CPROC_FALLBACK CPROC_RECORD CPROC_GCC || true
 mkdir -p "$WORK/initramfs"
-"$HOST_CC_PATH" -static -O2 -no-pie -o "$WORK/initramfs/init" "$ROOT/tools/boot/init.c"
-"$HOST_CC_PATH" -static -O2 -no-pie -o "$WORK/initramfs/hello" "$ROOT/tools/boot/hello.c"
+"$HOSTCC_PATH" -static -O2 -no-pie -o "$WORK/initramfs/init" "$ROOT/tools/boot/init.c"
+"$HOSTCC_PATH" -static -O2 -no-pie -o "$WORK/initramfs/hello" "$ROOT/tools/boot/hello.c"
 GEN_INIT_CPIO_SRC="$KDIR/scripts/gen_init_cpio.c"
 [ -f "$GEN_INIT_CPIO_SRC" ] || GEN_INIT_CPIO_SRC="$KDIR/usr/gen_init_cpio.c"
-"$HOST_CC_PATH" -O2 -o "$WORK/initramfs/gen_init_cpio" "$GEN_INIT_CPIO_SRC"
+"$HOSTCC_PATH" -O2 -o "$WORK/initramfs/gen_init_cpio" "$GEN_INIT_CPIO_SRC"
 cat > "$WORK/initramfs/spec" <<EOF
 dir /dev 755 0 0
 nod /dev/console 600 0 0 c 5 1
@@ -215,18 +276,37 @@ EOF
 
 # --- 5. QEMU boot smoke test ---------------------------------------------
 rm -f "$BOOTLOG" "$BOOTRC"
-set +e
-timeout -k 5 90 qemu-system-x86_64 \
-	-machine pc -m 512M -smp 1 -no-reboot \
+set -- -machine pc -m 512M -smp 1 -no-reboot
+if [ -n "${QEMU_CPU:-}" ]; then
+	set -- "$@" -cpu "$QEMU_CPU"
+fi
+set -- "$@" \
 	-kernel "$KDIR/arch/x86/boot/bzImage" -initrd "$INITRD" \
 	-append "console=ttyS0 earlyprintk=serial panic=-1 loglevel=7" \
 	-display none -serial file:"$BOOTLOG" -monitor none \
 	-device isa-debug-exit,iobase=0xf4,iosize=0x04
+set +e
+timeout -k 5 90 qemu-system-x86_64 "$@"
 qrc=$?
 set -e
 boot_ok=0
 if grep -q 'CPROC_BOOT: RESULT OK' "$BOOTLOG"; then boot_ok=1; fi
 if [ "$boot_ok" = 1 ]; then echo 0 > "$BOOTRC"; else echo 1 > "$BOOTRC"; fi
+
+# --- 5b. optional kernel SIMD assembly digest check ----------------------
+simd_status="not-run (set CPROC_SIMD_CHECK=1)"
+if [ "${CPROC_SIMD_CHECK:-0}" = 1 ]; then
+	set +e
+	"$ROOT/tests/asm_kernel_simd.sh" > "$WORK/asm-kernel-simd.log" 2>&1
+	simd_rc=$?
+	set -e
+	if [ "$simd_rc" -eq 0 ]; then
+		simd_status="ok (log: $WORK/asm-kernel-simd.log)"
+	else
+		simd_status="FAILED (rc=$simd_rc; log: $WORK/asm-kernel-simd.log)"
+		tail -20 "$WORK/asm-kernel-simd.log" >&2 || true
+	fi
+fi
 
 # --- 6. summary / counts -------------------------------------------------
 cc_lines=$(grep -cE '^  CC      ' "$BUILDLOG" 2>/dev/null || true)
@@ -234,8 +314,7 @@ hostcc_lines=$(grep -cE '^  HOSTCC  ' "$BUILDLOG" 2>/dev/null || true)
 as_lines=$(grep -cE '^  AS      ' "$BUILDLOG" 2>/dev/null || true)
 cproc_c=$(grep -cE '\.c$' "$WORK/cc-calls.log" 2>/dev/null || true)
 cproc_asm=$(grep -c -- '-D__cproc__=1$' "$WORK/cc-calls.log" 2>/dev/null || true)
-fallback_lines=$(grep -cE '^gcc-fallback' "$WORK/compile-results.tsv" 2>/dev/null || true)
-[ -f "$WORK/compile-results.tsv" ] || fallback_lines=0
+fallback_lines=$(grep -cE '^gcc-fallback' "$RECORD" 2>/dev/null || true)
 falling_back=$(grep -c 'falling back to gcc' "$BUILDLOG" 2>/dev/null || true)
 fake_calls=$(wc -l < "$WORK/fake-gcc-calls.log" | tr -d ' ')
 objtool_warn=$(grep -c 'warning: objtool:' "$BUILDLOG" 2>/dev/null || true)
@@ -252,17 +331,22 @@ tp_files="0 (folded into shared toolchain/)"
 	echo "tarball sha256: $actual_sha256 (expected $EXPECTED_SHA256)"
 	echo "kernel build: OK in ${build_seconds}s (log: $BUILDLOG)"
 	echo "Kbuild compiler invocations: CC=$cc_lines HOSTCC=$hostcc_lines AS=$as_lines"
-	echo "cproc wrapper invocations: C=$cproc_c asm.preproc=$cproc_asm"
-	echo "gcc fallback: compile-results=$fallback_lines build-log-fallback=$falling_back forbidden-compiler-calls=$fake_calls"
+	echo "cproc wrapper invocations: C=$cproc_c .S inputs=$cproc_asm"
+	echo "compile record: $RECORD total=$record_total cproc-ok=$record_ok errors=$record_err gcc-fallback=$record_fb malformed=$record_bad"
+	echo "gcc fallback: record=$fallback_lines build-log-fallback=$falling_back forbidden-compiler-calls=$fake_calls"
 	echo "warnings: total-warning-lines=$warning_total objtool=$objtool_warn modpost=$modpost_warn"
 	echo "patches: kernel files=$kp_files toolchain files=$tp_files"
 	echo "sizes: bzImage=$bz_bytes bytes vmlinux=$vmlinux_bytes bytes"
-	echo "QEMU: rc=$qrc boot_ok=$boot_ok log=$BOOTLOG"
+	echo "QEMU: rc=$qrc boot_ok=$boot_ok cpu=${QEMU_CPU:-default} log=$BOOTLOG"
+	echo "SIMD asm check: $simd_status"
 	echo "kernel: $kernel_line"
 	echo "kernel boot markers:"
 	grep -a 'CPROC_BOOT:' "$BOOTLOG" || true
 } | tee "$SUMMARY"
 
+case "$simd_status" in
+FAILED*) exit 1 ;;
+esac
 if [ "$boot_ok" != 1 ]; then
 	echo "verify-kernel-7.4: boot smoke test did not reach CPROC_BOOT: RESULT OK" >&2
 	tail -40 "$BOOTLOG" >&2 || true

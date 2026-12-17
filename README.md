@@ -36,19 +36,21 @@ CPROC_SYSTEM: RESULT OK
   0 forbidden compiler calls**, boot verified in QEMU.
 - **Linux 6.12.122 LTS:** 681 cproc-compiled C files (630 target + 51
   host-tool), **0 gcc fallback**, boot verified.
-- **Userland:** static musl 1.2.5 (`libc.a`, 1280 objects, 218 headers) and
-  BusyBox 1.37.0 (61 applets, 423 KiB static ELF), both compiled by
-  cproc/QBE.
-- **Boot image:** 458 KiB initramfs; BusyBox `ash` shell and applets run
-  against the cproc-built musl on the cproc-built kernel.
+- **Userland:** static musl 1.2.5 (`libc.a`, 1280 objects, 218 headers) with
+  a 7-test `tests/musl` suite, and BusyBox 1.37.0 (61 applets,
+  433,088-byte / 423 KiB static ELF), both compiled by cproc/QBE.
+- **Boot image:** 454,144-byte (443.5 KiB) initramfs; BusyBox `ash` shell
+  and applets run against the cproc-built musl on the cproc-built kernel.
 
 ## Quick start
 
-Prerequisites: a POSIX shell, `make`, a host C compiler (GCC or equivalent)
-to **bootstrap** the compiler/binutils sources and to build build-system
-host tools (Kconfig, `gen_init_cpio`), plus `qemu-system-x86_64` for boot
-tests. GCC/Clang are not used to compile the kernel, musl, or BusyBox C
-code in the paths below.
+Prerequisites: a POSIX shell with standard Unix utilities, `make`, a host
+C compiler (GCC or equivalent) to **bootstrap** the compiler/binutils
+sources and to build build-system host tools (Kconfig, `gen_init_cpio`),
+plus `qemu-system-x86_64` for boot tests. The kernel verifiers build static
+smoke binaries, so the host compiler must be able to link `-static` (install
+a static host libc); `HOSTCC` (or `HOST_CC`) selects it. GCC/Clang are not
+used to compile the kernel, musl, or BusyBox C code in the paths below.
 
 ```sh
 # 1. Build the host toolchain (cpp, cproc, cproc-qbe, qbe, cc-cproc)
@@ -66,6 +68,7 @@ code in the paths below.
 
 # 5. Build the userland and boot the full system
 ./tools/build-musl.sh             # static musl with cproc
+./tools/verify-musl.sh            # tests/musl userland suite
 ./tools/build-busybox.sh          # static BusyBox with cproc + musl
 ./tools/build-system.sh           # initramfs: BusyBox + /init
 ./tools/verify-system.sh          # QEMU boot, CPROC_SYSTEM: RESULT OK
@@ -84,9 +87,10 @@ qemu-system-x86_64 -machine pc -m 512M -smp 1 -no-reboot \
 ```
 
 No Linux, musl, or BusyBox source tree is bundled. The verifier scripts
-download pinned releases into `build/src/` and check hashes where
-available. Generated outputs (`build/`, `tools/cc-cproc`) are ignored by
-Git.
+download pinned releases into `build/src/`, verify their pinned SHA-256
+values (official URLs with documented byte-identical mirror fallback), and
+extract only after the hash check passes. Generated outputs (`build/`,
+`tools/cc-cproc`) are ignored by Git.
 
 `tools/cc-cproc --version`, `-dumpmachine`, and `-dumpversion` expose the
 compiler identity expected by Linux Kbuild. See
@@ -102,7 +106,7 @@ variables, PGO, and replacement-binutils usage.
 | QBE `tools/test.sh all` (amd64) | All is fine (85 `.ssa` cases) |
 | GCC-free Linux 7.4-rc7 build + boot | 683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
 | GCC-free Linux 6.12.122 build + boot | 681 cproc ok (630 + 51), 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
-| cproc-built musl | static `libc.a` + crt; hello, malloc, stdio, fork/exec, pthread, setjmp, TLS tests pass |
+| cproc-built musl | static `libc.a` + crt; `tests/musl` 7/7 (args/env, malloc, stdio, qsort, file I/O, stat, errno, setjmp, fork/exec, pthread, TLS) |
 | cproc-built BusyBox | 61 applets, 433,088-byte static ELF, ash/applet smoke tests pass |
 | Full cproc system boot | Linux 7.4-rc7 + cproc musl + cproc BusyBox: `CPROC_SYSTEM: RESULT OK` |
 
@@ -133,10 +137,12 @@ zero fallbacks and zero forbidden compiler invocations.
   static/relocatable links. Replacement `as` currently lacks TLS
   relocations, so TLS-using user objects need host `as` (`musl-cc` handles
   the tested paths).
-- **Language gaps:** `long double` is 8-byte `double`, `_Complex` is not
-  supported, and aggregate `va_arg` is limited. These match the current
-  cproc frontend/QBE capabilities and are visible in the musl/BusyBox
-  build patches.
+- **Language gaps:** in the default host/kernel mode `long double` is
+  16-byte and initialized `long double` values are rejected at codegen;
+  musl mode (`CPROC_MUSL_PREFIX`) maps `long double` to 8-byte `double`.
+  `_Complex` is not supported, and aggregate `va_arg` is limited. These
+  match the current cproc frontend/QBE capabilities and are visible in the
+  musl/BusyBox build patches.
 - **Scope:** single-CPU (`-smp 1`), no kernel modules, x86_64 only. SMP,
   modules, other architectures, and arbitrary hosted C projects are not
   validated.
@@ -162,6 +168,7 @@ toolchain/
   inc/                    Minimal freestanding headers for the Zehnix guest path
 tools/                    Build/driver/kernel/userland/system scripts and patches
 tests/                    Compiler/driver self-tests (112 assertions)
+tests/musl/               musl userland test programs (verify-musl.sh)
 configs/                  Canonical kernel configs (6.12.122 baseline)
 ```
 
@@ -170,8 +177,9 @@ configs/                  Canonical kernel configs (6.12.122 baseline)
 - `build-toolchain.sh`, `build-binutils.sh` — bootstrap the host toolchain.
 - `verify-kernel.sh`, `verify-kernel-7.4.sh` — download, build, and boot
   unmodified Linux 6.12.122 / 7.4-rc7 with the GCC-free path.
-- `build-musl.sh`, `musl-cc` — build static musl with cproc and compile
-  userland C against it.
+- `fetch-verified.sh` — SHA-256-checked release download helper.
+- `build-musl.sh`, `musl-cc`, `verify-musl.sh` — build static musl with
+  cproc and compile/run the `tests/musl` userland suite.
 - `build-busybox.sh` — build static BusyBox with cproc + musl.
 - `build-system.sh`, `verify-system.sh` — assemble and boot the full
   cproc kernel + musl + BusyBox system.
@@ -196,15 +204,20 @@ kernel outputs, musl/BusyBox, initramfs, boot logs) and the generated
 - [docs/branding.md](docs/branding.md) — name, tagline, palette,
   typography, mark usage, and upstream/Zehnix lineage.
 - [docs/attribution.md](docs/attribution.md) — licenses and provenance.
+- [docs/zehnix-lineage.md](docs/zehnix-lineage.md) — Zehnix-lineage
+  provenance and the unresolved license status of those files.
 
 ## Attribution
 
 Cproc-Linux is built on upstream cproc (ISC, © 2019-2026 Michael Forney; see
 `toolchain/cproc/LICENSE`) and QBE (MIT, © 2015-2026 Quentin Carbonneaux; see
 `toolchain/qbe/LICENSE`), with Zehnix lineage for the fork's port, standalone
-`cpp`, replacement binutils, and related tools. musl is MIT-licensed and
-BusyBox is GPL-2.0; both are fetched separately (musl with a small
-compatibility patch), not bundled.
+`cpp`, replacement binutils, and related tools. The Zehnix-originated files
+carry no recorded license grant in this tree; see
+[docs/zehnix-lineage.md](docs/zehnix-lineage.md) for the explicit,
+unresolved status. musl is MIT-licensed and BusyBox is GPL-2.0; both are
+fetched separately from official release URLs with pinned SHA-256 checks
+(musl with a small compatibility patch), not bundled.
 The upstream license files are preserved unchanged. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [LICENSE](LICENSE), and
 [docs/attribution.md](docs/attribution.md).

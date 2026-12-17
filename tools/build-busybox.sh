@@ -37,9 +37,16 @@ WORK=$BUILD/busybox-work
 OBJ=$WORK/bb-obj
 OUT=$BUILD/busybox
 CONFIG=$ROOT/tools/busybox-cproc.config
-HOSTCC=${HOSTCC:-gcc}
+HOSTCC=${HOSTCC:-${HOST_CC:-gcc}}
 JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
-BUSYBOX_URL=https://busybox.net/downloads/busybox-1.37.0.tar.bz2
+BUSYBOX_VERSION=1.37.0
+BUSYBOX_TARBALL=$BUILD/src/busybox-$BUSYBOX_VERSION.tar.bz2
+# Official release tarball; the Buildroot mirror below is byte-identical
+# (same SHA-256) and is used only if busybox.net is unreachable.
+BUSYBOX_URL=https://busybox.net/downloads/busybox-$BUSYBOX_VERSION.tar.bz2
+BUSYBOX_MIRROR_URL=https://sources.buildroot.net/busybox/busybox-$BUSYBOX_VERSION.tar.bz2
+# Published at https://busybox.net/downloads/busybox-1.37.0.tar.bz2.sha256
+BUSYBOX_SHA256=3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4
 
 log() { echo "build-busybox: $*"; }
 die() { echo "build-busybox: error: $*" >&2; exit 1; }
@@ -56,26 +63,21 @@ command -v ld >/dev/null 2>&1 || die "host GNU ld not found"
 
 mkdir -p "$BUILD/src" "$WORK"
 
-# --- BusyBox 1.37.0 source ---
+# --- BusyBox source (pinned release tarball, verified before extraction) ---
 if [ ! -d "$SRC" ]; then
-    log "fetching BusyBox 1.37.0"
-    tarball=${TMPDIR:-/tmp}/busybox-1.37.0.tar.bz2
-    if command -v curl >/dev/null 2>&1; then
-        curl -L --fail --retry 3 -o "$tarball" "$BUSYBOX_URL"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -O "$tarball" "$BUSYBOX_URL"
-    else
-        die "curl/wget not found; cannot download BusyBox"
-    fi
-    tar -xjf "$tarball" -C "$BUILD/src"
-    rm -f "$tarball"
+    log "fetching BusyBox $BUSYBOX_VERSION (verifying sha256)"
+    "$ROOT/tools/fetch-verified.sh" "$BUSYBOX_URL" "$BUSYBOX_SHA256" \
+        "$BUSYBOX_TARBALL" "$BUSYBOX_MIRROR_URL"
+    tar -xjf "$BUSYBOX_TARBALL" -C "$BUILD/src"
+else
+    log "using existing BusyBox source tree $SRC"
 fi
 [ -f "$SRC/Makefile" ] && [ -f "$SRC/Config.in" ] || die "unexpected BusyBox source tree: $SRC"
 
 # --- compiler/linker wrapper (no gcc/clang compiling BusyBox) ---
 cat > "$WORK/musl-cc" <<'EOF'
-#!/bin/bash
-# cproc/musl compiler wrapper for the BusyBox build.
+#!/bin/sh
+# cproc/musl compiler wrapper for the BusyBox build (POSIX shell).
 # No gcc/clang is invoked for C compilation: shared build/bin/cpp ->
 # cproc-qbe -> qbe -> build/binutils/bin/as -> host GNU ld (via shared
 # build/bin/cproc in CPROC_MUSL_PREFIX musl mode).
@@ -92,26 +94,42 @@ export CPROC_MUSL_PREFIX="$PREFIX"
 PATH="$ROOT/build/binutils/path:$PATH"
 export PATH
 
-args=()
+# Build an eval-safe word list (single-quoted) without bash arrays.
+LIST=
+quote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+add() {
+    LIST="$LIST $(quote "$1")"
+}
+
 for a in "$@"; do
     case "$a" in
         # BusyBox/kbuild passes -Wp,-MD,<depfile>; the local cpp takes -MD -MF.
-        -Wp,-MD,*)  args+=(-MD -MF "${a#-Wp,-MD,}") ;;
-        -Wp,-MMD,*) args+=(-MMD -MF "${a#-Wp,-MMD,}") ;;
-        *) args+=("$a") ;;
+        -Wp,-MD,*)
+            add -MD
+            add -MF
+            add "${a#-Wp,-MD,}" ;;
+        -Wp,-MMD,*)
+            add -MMD
+            add -MF
+            add "${a#-Wp,-MMD,}" ;;
+        *) add "$a" ;;
     esac
 done
-printf '%s\n' "${args[*]}" >> "$HERE/cc.log"
+printf '%s\n' "$*" >> "$HERE/cc.log"
+eval "set -- $LIST"
 
 # BusyBox partial links use "$(CC) -nostdlib -r ...": plain GNU ld -r.
-for a in "${args[@]}"; do
+for a in "$@"; do
     if [ "$a" = "-r" ]; then
-        ldargs=()
-        for b in "${args[@]}"; do
+        LIST=
+        for b in "$@"; do
             [ "$b" = "-nostdlib" ] && continue
-            ldargs+=("$b")
+            add "$b"
         done
-        exec ld "${ldargs[@]}"
+        eval "set -- $LIST"
+        exec ld "$@"
     fi
 done
 
@@ -120,38 +138,49 @@ done
 # placement; perform grouped final links directly with host GNU ld in the
 # original argument order.
 has_group=0
-for a in "${args[@]}"; do
+for a in "$@"; do
     [ "$a" = "-Wl,--start-group" ] && has_group=1
 done
 if [ "$has_group" = 1 ]; then
-    toks=()
-    i=0
-    n=${#args[@]}
-    while [ "$i" -lt "$n" ]; do
-        a=${args[$i]}
+    add_wl() {
+        _oldifs=$IFS
+        IFS=,
+        set -f
+        # shellcheck disable=SC2086
+        set -- $1
+        IFS=$_oldifs
+        for part in "$@"; do
+            add "$part"
+        done
+    }
+    LIST=
+    while [ "$#" -gt 0 ]; do
+        a=$1
         case "$a" in
-            -o) toks+=(-o "${args[$((i+1))]}"); i=$((i+2)); continue ;;
-            -static|-s) toks+=("$a") ;;
+            -o|-L)
+                shift
+                add "$a"
+                add "$1" ;;
+            -static|-s) add "$a" ;;
             -Wl,*)
-                IFS=, read -r -a parts <<< "${a#-Wl,}"
-                toks+=("${parts[@]}") ;;
-            -l*) toks+=("$a") ;;
-            -L) toks+=(-L "${args[$((i+1))]}"); i=$((i+2)); continue ;;
-            -L*) toks+=("$a") ;;
-            -pthread) toks+=(-lpthread) ;;
-            *.o|*.a|*/*.o|*/*.a) toks+=("$a") ;;
+                add_wl "${a#-Wl,}" ;;
+            -l*) add "$a" ;;
+            -L*) add "$a" ;;
+            -pthread) add -lpthread ;;
+            *.o|*.a|*/*.o|*/*.a) add "$a" ;;
             -I*|-D*|-U*|-f*|-W*|-O*|-g|-g*|-std=*|-c|-include|-nostdinc|-pedantic|-pipe|-m*) ;;
             -nostdlib) ;;
-            *) [ -e "$a" ] && toks+=("$a") ;;
+            *) [ -e "$a" ] && add "$a" ;;
         esac
-        i=$((i+1))
+        shift
     done
+    eval "set -- $LIST"
     exec ld -z noexecstack -L"$PREFIX/lib" \
         "$PREFIX/lib/crt1.o" "$PREFIX/lib/crti.o" \
-        "${toks[@]}" -lc "$PREFIX/lib/crtn.o"
+        "$@" -lc "$PREFIX/lib/crtn.o"
 fi
 
-exec "$CPROC" -I"$PREFIX/include" "${args[@]}"
+exec "$CPROC" -I"$PREFIX/include" "$@"
 EOF
 chmod +x "$WORK/musl-cc"
 rm -f "$WORK/cc.log"
@@ -236,8 +265,15 @@ while [ "$i" -lt 3 ]; do i=$((i + 1)); done
 for x in a b c; do echo "$x"; done | wc -l | tr -d ' ' | grep -qx 3
 case "$(printf abc | tr a-z A-Z)" in ABC) : ;; *) exit 1 ;; esac
 if [ 2 -gt 1 ] && ! false; then :; else exit 1; fi
+d=$1
+echo redirect-out > "$d/r"
+[ "$(cat < "$d/r")" = redirect-out ]
+echo append >> "$d/r"
+[ "$(wc -l < "$d/r" | tr -d ' ')" = 2 ]
+{ echo redirected-err >&2; } 2> "$d/e"
+[ "$(cat "$d/e")" = redirected-err ]
 ASH
-"$BB" sh "$TMP/ash.sh" || die "ash script test failed"
+"$BB" sh "$TMP/ash.sh" "$TMP" || die "ash script test failed"
 
 # staged symlink layout
 [ -x "$OUT/root/bin/busybox" ] || die "missing staged bin/busybox"

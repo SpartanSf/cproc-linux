@@ -23,9 +23,33 @@ fi
 export CPROC_MUSL_PREFIX="$PREFIX"
 
 if [ -n "${MUSL_CC_AS:-}" ]; then
-    asdir=$(CDPATH= cd -- "$(dirname -- "$MUSL_CC_AS")" && pwd)
-    # Put the chosen as directory first so its 'as' wins over the shared
-    # replacement as in build/binutils/path.
+    # Accept an absolute/relative path or a bare name on PATH; the cproc
+    # driver invokes a program named "as", so expose the chosen assembler
+    # through a private directory rather than assuming the name.
+    case "$MUSL_CC_AS" in
+        */*)
+            if [ -x "$MUSL_CC_AS" ]; then
+                aspath=$MUSL_CC_AS
+            else
+                aspath=$(command -v -- "$MUSL_CC_AS" 2>/dev/null || true)
+            fi
+            ;;
+        *)
+            aspath=$(command -v -- "$MUSL_CC_AS" 2>/dev/null || true)
+            ;;
+    esac
+    [ -n "$aspath" ] || {
+        echo "musl-cc: MUSL_CC_AS='$MUSL_CC_AS' not found or not executable" >&2
+        exit 1
+    }
+    case "$aspath" in
+        /*) ;;
+        *) aspath=$(CDPATH= cd -- "$(dirname -- "$aspath")" && pwd)/$(basename -- "$aspath") ;;
+    esac
+    asdir=$(mktemp -d "${TMPDIR:-/tmp}/musl-cc-as.XXXXXX")
+    trap 'rm -rf "$asdir"' EXIT INT TERM
+    ln -s "$aspath" "$asdir/as"
+    # Put the private 'as' first so it wins over the shared replacement as.
     PATH="$asdir:$ROOT/build/binutils/path:$PATH"
 else
     # Shared replacement as + host GNU ld (build/binutils/path has no ld;

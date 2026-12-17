@@ -36,7 +36,14 @@ SHARED_CPROC_QBE=$BUILD/bin/cproc-qbe
 SHARED_QBE=$BUILD/bin/qbe
 SHARED_AS=$BUILD/binutils/bin/as
 SHARED_AR=$BUILD/binutils/bin/ar
-MUSL_URL=https://github.com/kraj/musl/archive/refs/tags/v1.2.5.tar.gz
+MUSL_VERSION=1.2.5
+MUSL_TARBALL=$BUILD/src/musl-$MUSL_VERSION.tar.gz
+# Official release tarball.  The Buildroot source mirror below serves the
+# identical bytes (same SHA-256); it is used only if the official host is
+# unreachable.  Provenance: docs/attribution.md.
+MUSL_URL=https://musl.libc.org/releases/musl-$MUSL_VERSION.tar.gz
+MUSL_MIRROR_URL=https://sources.buildroot.net/musl/musl-$MUSL_VERSION.tar.gz
+MUSL_SHA256=a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4
 
 log() { echo "build-musl: $*"; }
 die() { echo "build-musl: error: $*" >&2; exit 1; }
@@ -50,22 +57,17 @@ done
 AR=$SHARED_AR
 AS=$SHARED_AS
 
-# --- musl source (download github mirror if absent) ---
+# --- musl source (pinned official tarball, verified before extraction) ---
 mkdir -p "$BUILD/src"
 if [ ! -d "$SRC" ]; then
-    log "fetching musl 1.2.5"
-    tarball=${TMPDIR:-/tmp}/musl-1.2.5.tar.gz
-    if command -v curl >/dev/null 2>&1; then
-        curl -L --fail --retry 3 -o "$tarball" "$MUSL_URL"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -O "$tarball" "$MUSL_URL"
-    else
-        die "curl/wget not found; cannot download musl"
-    fi
-    tar -xzf "$tarball" -C "$BUILD/src"
-    rm -f "$tarball"
+    log "fetching musl $MUSL_VERSION (verifying sha256)"
+    "$ROOT/tools/fetch-verified.sh" "$MUSL_URL" "$MUSL_SHA256" \
+        "$MUSL_TARBALL" "$MUSL_MIRROR_URL"
+    tar -xzf "$MUSL_TARBALL" -C "$BUILD/src"
+else
+    log "using existing musl source tree $SRC"
 fi
-[ -f "$SRC/include/features.h" ] && [ "$(cat "$SRC/VERSION" 2>/dev/null || true)" = "1.2.5" ] \
+[ -f "$SRC/include/features.h" ] && [ "$(cat "$SRC/VERSION" 2>/dev/null || true)" = "$MUSL_VERSION" ] \
     || die "unexpected musl source tree: $SRC"
 
 # --- clean work dir ---
@@ -138,6 +140,10 @@ SMOKE_BIN=$WORK/smoke
 printf '#include <stdio.h>\n#include <stdlib.h>\nint main(void){char *p=malloc(16);snprintf(p,16,"musl-cproc");printf("%s smoke\\n",p);free(p);return 0;}\n' >"$SMOKE"
 "$ROOT/tools/musl-cc" -o "$SMOKE_BIN" "$SMOKE"
 "$SMOKE_BIN" >/dev/null
+
+# --- userland test suite (tests/musl) ---
+log "running tests/musl against $PREFIX"
+"$ROOT/tools/verify-musl.sh" || die "musl userland test suite failed"
 
 log "done"
 ls -l "$PREFIX/lib/libc.a" "$PREFIX/lib/crt1.o" "$PREFIX/lib/crti.o" "$PREFIX/lib/crtn.o"

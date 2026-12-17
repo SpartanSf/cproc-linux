@@ -43,7 +43,7 @@ mkdir -p "$ROOTFS/proc" "$ROOTFS/sys" "$ROOTFS/dev" "$ROOTFS/tmp" "$ROOTFS/etc"
 	echo "build-system: missing tools/musl-cc or build/musl (run tools/build-musl.sh)" >&2
 	exit 2
 }
-"$ROOT/tools/musl-cc" -O2 -o "$ROOTFS/sbin/cproc-exit" "$ROOT/tools/system/exitqemu.c"
+"$ROOT/tools/musl-cc" -O2 -s -o "$ROOTFS/sbin/cproc-exit" "$ROOT/tools/system/exitqemu.c"
 chmod 755 "$ROOTFS/sbin/cproc-exit"
 chmod 1777 "$ROOTFS/tmp"
 
@@ -102,8 +102,11 @@ INIT
 chmod 755 "$ROOTFS/init"
 
 mkdir -p "$(dirname "$OUT")"
-# Deterministic-enough newc archive; owned by uid/gid 0 in the image.
-(cd "$ROOTFS" && find . -print0 | cpio --null -o --quiet -H newc) > "$OUT"
+# Reproducible newc archive: sorted paths and cpio's --reproducible mode
+# (uid/gid 0, zero mtimes), so repeated builds from the same staged tree
+# are byte-identical.
+(cd "$ROOTFS" && find . -print | LC_ALL=C sort | \
+	cpio --quiet -o -H newc --reproducible) > "$OUT"
 
 echo "build-system: rootfs $ROOTFS"
 echo "build-system: initramfs $OUT ($(wc -c < "$OUT") bytes)"

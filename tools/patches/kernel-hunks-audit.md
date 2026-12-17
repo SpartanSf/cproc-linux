@@ -2,8 +2,8 @@
 
 Both kernel patch sets live in this directory:
 
-* `kernel-6.12-cproc.patch` (applied by `tools/verify-kernel.sh`)
-* `kernel-7.4-cproc.patch` (applied by `tools/verify-kernel-7.4.sh`)
+* `kernel-6.12-cproc.patch` (compatibility slot read by `tools/verify-kernel.sh`; currently empty)
+* `kernel-7.4-cproc.patch` (compatibility slot read by `tools/verify-kernel-7.4.sh`; currently empty)
 
 Classes:
 

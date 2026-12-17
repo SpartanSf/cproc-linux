@@ -30,9 +30,11 @@ PERFORMANCE OF THIS SOFTWARE.
 ```
 
 Files originating from the Zehnix codebase lineage retain their Zehnix
-attribution; Cproc-Linux does not assert a replacement license for those
-files. Consult the Zehnix tree for its licensing terms before
-redistributing those files independently.
+attribution and carry no recorded license grant in this tree; Cproc-Linux
+does not assert a replacement license for them and does not extend the ISC
+notice above to them. See [zehnix-lineage.md](zehnix-lineage.md) for the
+scope and the explicit unresolved status. Consult the Zehnix
+authors/project for terms before redistributing those files independently.
 
 ## Upstream cproc
 
@@ -118,16 +120,26 @@ lineage. Attribution to Zehnix is preserved in:
   `toolchain/binutils/as.c`, `toolchain/binutils/ld.c`, and headers under
   `toolchain/binutils/inc/`).
 
-No separate top-level license file was present in the referenced Zehnix
-snapshot. This fork retains the Zehnix attribution and does not assert a
-replacement license for Zehnix-originated files. Consult the Zehnix tree
-for its licensing terms before redistributing those files independently.
+No separate top-level license file, SPDX identifier, or copyright/license
+header was present in the referenced Zehnix snapshot, and its
+author/URL/commit were not recorded at vendoring time. This fork retains
+the Zehnix attribution, does not assert a replacement license for
+Zehnix-originated files, and does not extend its ISC notice to them.
+Consult the Zehnix project/authors for licensing terms before
+redistributing those files independently. The scope, evidence, and the
+steps that would resolve this status are recorded in
+[zehnix-lineage.md](zehnix-lineage.md). This is a provenance statement, not
+legal advice.
 
 ## musl libc
 
 - **Project:** musl — C standard library
 - **Version used:** 1.2.5 (downloaded separately, not bundled)
-- **Source:** <https://musl.libc.org/> (fetched by `tools/build-musl.sh`)
+- **Source:** <https://musl.libc.org/releases/musl-1.2.5.tar.gz>, fetched by
+  `tools/build-musl.sh` through `tools/fetch-verified.sh`; mirror fallback
+  <https://sources.buildroot.net/musl/musl-1.2.5.tar.gz> (byte-identical)
+- **SHA-256:**
+  `a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4`
 - **License:** MIT; Copyright © 2005-2020 Rich Felker, et al. See the
   `COPYRIGHT` file in the musl source tree.
 - **Changes:** `tools/patches/musl-cproc.patch` adjusts `long double`
@@ -139,7 +151,12 @@ for its licensing terms before redistributing those files independently.
 
 - **Project:** BusyBox
 - **Version used:** 1.37.0 (downloaded separately, not bundled)
-- **Source:** <https://busybox.net/> (fetched by `tools/build-busybox.sh`)
+- **Source:** <https://busybox.net/downloads/busybox-1.37.0.tar.bz2>, fetched
+  by `tools/build-busybox.sh`; mirror fallback
+  <https://sources.buildroot.net/busybox/busybox-1.37.0.tar.bz2>
+  (byte-identical)
+- **SHA-256:**
+  `3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4`
 - **License:** GPL-2.0; see the `LICENSE` file in the BusyBox source tree.
 - **Changes:** none as of 0.3.5; BusyBox builds from unmodified upstream
   sources after `_Pragma` support was added to cproc/cpp. The BusyBox

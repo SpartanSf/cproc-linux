@@ -9,10 +9,10 @@ current verification results.
 |---|---|---|
 | Self-tests | `./tests/self-test.sh` | 112 passed, 0 failed |
 | Upstream cproc golden suite | `(cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)` | 206/206 passed |
-| QBE suite (amd64) | `(cd toolchain/qbe && ln -s ../../build/bin/qbe qbe && ./tools/test.sh all)` | All is fine (85 `.ssa` cases) |
+| QBE suite (amd64) | `(cd toolchain/qbe && ln -sf ../../build/bin/qbe qbe && ./tools/test.sh all)` | All is fine (85 `.ssa` cases) |
 | Linux 7.4-rc7 GCC-free build + boot | `./tools/verify-kernel-7.4.sh` | 683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
 | Linux 6.12.122 GCC-free build + boot | `./tools/verify-kernel.sh` | 681 cproc ok (630 + 51), 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
-| cproc-built musl | `./tools/build-musl.sh` | libc.a/crt, 218 headers, userland tests pass |
+| cproc-built musl | `./tools/build-musl.sh` and `./tools/verify-musl.sh` | libc.a/crt, 218 headers, 7/7 userland tests pass |
 | cproc-built BusyBox | `./tools/build-busybox.sh` | 61 applets, static ELF, applet tests pass |
 | Full cproc system | `./tools/verify-system.sh` | Linux 7.4-rc7 + musl + BusyBox, `CPROC_SYSTEM: RESULT OK` |
 | Full system on 6.12.122 | `./tools/verify-system.sh build/src/linux-6.12.122/arch/x86/boot/bzImage` | `CPROC_SYSTEM: RESULT OK` |
@@ -33,13 +33,22 @@ Build the host toolchain and replacement binutils first (see
 
 The self-test harness uses the host C compiler (`CC`, default `gcc`) to
 link test executables and to exercise the explicit GCC fallback path. It
-also invokes host `objdump`, `nm`, and `readelf` for object checks. The
-upstream cproc suite needs only the built `build/bin/cproc-qbe`. The QBE
-suite compiles generated assembly with the host C compiler and runs native
-binaries on amd64.
+also invokes host `make`, `touch`, `od`, `paste`, `sort`, `cmp`,
+`objdump`, `nm`, and `readelf`; see the self-test section below for the
+full list. The upstream cproc suite needs only the built `build/bin/cproc-qbe`.
+The QBE suite compiles generated assembly with the host C compiler and runs
+native binaries on amd64.
 
-The userland/system tests need `qemu-system-x86_64`, `timeout`, `cpio`,
-and `bzip2`, plus network access for the first source downloads.
+Both kernel verifiers build static host-C smoke binaries, so the host C
+compiler must be able to link `-static` (a static host libc must be
+installed). `HOSTCC` is the canonical variable; `HOST_CC` is accepted as an
+alias. The verifiers preflight a static link and stop with a clear message
+when it is unavailable.
+
+The userland/system tests need `qemu-system-x86_64`, `timeout`, `cpio`
+(with `--reproducible`), and `bzip2`, plus network access for the first
+source downloads. musl and BusyBox downloads are pinned by SHA-256 and
+checked before extraction.
 
 ## Self-tests (`tests/self-test.sh`)
 
@@ -55,6 +64,11 @@ Environment overrides:
 | `CPP` | `build/bin/cpp` | Standalone preprocessor under test. |
 | `DRIVER` | `tools/cc-cproc` | `cc-cproc` wrapper under test. |
 | `CC` | `gcc` | Host compiler used for linking / host fallback checks. |
+
+Prerequisites: the host C compiler above plus `make`, `touch`, `od`,
+`paste`, `sort`, `cmp`, `objdump`, `nm`, `readelf`, and the usual POSIX
+shell utilities. Host `as` is optional: the SIMD-encoding cross-check is
+skipped with no failure when no host assembler is installed.
 
 On the 0.3.5 baseline the script prints:
 
@@ -92,8 +106,10 @@ The 112 assertions cover:
   `-x assembler-with-cpp`, `-m16`/`-m64`, `CPROC_AS` selection, and
   host-tool compile+link+deps all work without invoking GCC.
 - **Fallback behavior**: unset/`CPROC_FALLBACK=strict` fails closed;
-  `CPROC_FALLBACK=1` with `CPROC_RECORD` records fallbacks; unwritable
-  record paths fail; concurrent records remain well-formed.
+  `CPROC_FALLBACK=1` with `CPROC_RECORD` records fallbacks; a
+  `CPROC_RECORD` path records successful/error cproc compiles even without
+  enabling fallback; unwritable record paths fail; concurrent records
+  remain well-formed.
 - **Preprocessor regressions**: function-like macro invocation with `(`
   on the next line, `#include_next`, macro rescan/hide-set cases used by
   musl and BusyBox.
@@ -120,7 +136,7 @@ assembly with the host compiler and executes the result. On a native amd64
 host with the built `build/bin/qbe`:
 
 ```sh
-(cd toolchain/qbe && ln -s ../../build/bin/qbe qbe && ./tools/test.sh all; rm -f qbe)
+(cd toolchain/qbe && ln -sf ../../build/bin/qbe qbe && ./tools/test.sh all; rm -f qbe)
 ```
 
 The harness iterates the non-underscore `test/*.ssa` files (85 on the
@@ -139,10 +155,30 @@ The automated path:
 ```
 
 Each script downloads the pinned tarball into `build/src/`, checks its
-SHA-256, re-extracts, applies no kernel source patch (the compatibility patch files are
-empty), runs `olddefconfig`, builds `bzImage`
-with the GCC-free path, builds a smoke initramfs, boots it in QEMU, and
-exits 0 only on `CPROC_BOOT: RESULT OK`.
+SHA-256, re-extracts, applies no kernel source patch (the compatibility
+patch files are empty), runs `olddefconfig`, builds `bzImage` with the
+GCC-free path, builds a smoke initramfs, boots it in QEMU, and exits 0 only
+on `CPROC_BOOT: RESULT OK`.
+
+Both verifiers pass `CPROC_RECORD` to `cc-cproc` and require a non-empty
+per-file TSV record. The 7.4-rc7 verifier additionally sets
+`CPROC_FALLBACK=1` with `CPROC_GCC=/bin/false`, so a cproc failure is
+recorded and then fails the build instead of silently invoking GCC, and it
+gates on all of:
+
+- the record exists and is non-empty;
+- every row is a well-formed `cproc ok` row (no `cproc error`,
+  `gcc-fallback`, or malformed rows);
+- the fake `gcc`/`cc`/`g++`/`clang` wrapper log is empty;
+- the kernel build log contains no `falling back to gcc` line.
+
+`QEMU_CPU=<model>` pins the QEMU CPU model for the boot smoke test
+(for example `Skylake-Client`), and `CPROC_SIMD_CHECK=1` additionally runs
+`tests/asm_kernel_simd.sh` and records its result in the summary; a failing
+digest check fails the verifier. Both `QEMU_CPU=Skylake-Client` and
+`QEMU_CPU=Cascadelake-Server` were booted to `RESULT OK`; QEMU's TCG may
+print warnings for CPUID features it does not emulate, which are not boot
+failures.
 
 The manual procedure with a separate tree and the 6.12.122 config:
 
@@ -159,7 +195,7 @@ The manual procedure with a separate tree and the 6.12.122 config:
 4. Build with per-file recording:
 
    ```sh
-   CPROC_FALLBACK=1 CPROC_RECORD=/tmp/cproc-kernel-results.tsv \
+   CPROC_RECORD=/tmp/cproc-kernel-results.tsv \
        ./tools/build-kernel.sh /path/to/linux-tree olddefconfig bzImage
    ```
 
@@ -167,16 +203,19 @@ The manual procedure with a separate tree and the 6.12.122 config:
    `LD=$PWD/build/binutils/bin/ld`, `AR/NM/OBJCOPY/READELF` to the
    replacement tools, prepends `build/binutils/path` to `PATH`, sets
    `CPROC_AS` to the replacement `as`, and defaults `CPROC_GCC` to
-   `/bin/false`. With `CPROC_FALLBACK=1`, `cc-cproc` appends one TSV line
-   per C compile (`cproc ok`, `cproc error`, or `gcc-fallback`).
+   `/bin/false`. `CPROC_RECORD` alone appends one TSV line per C compile
+   (`cproc ok` or `cproc error`); adding `CPROC_FALLBACK=1` also permits
+   and records `gcc-fallback` rows, which is only useful for diagnosing a
+   failure because `/bin/false` then fails the compile.
 5. Verify the result. The 6.12.122 verifier reports 681 cproc ok
    (630 target + 51 host-tool), 0 gcc fallback, 0 cproc errors. The
    7.4-rc7 verifier reports 683 `CC` + 18 `HOSTCC`, 715 cproc C
-   invocations, 45 asm-preprocess invocations, 0 fallbacks, 1,572
-   `objtool` warnings, 13 modpost warnings, and 0 compiler warnings. Both
-   kernel compatibility patch files are now empty (0 files); the additional
-   `tests/asm_kernel_simd.sh` checks SHA-256/BLAKE2s assembly digests, and
-   `tools/patches/kernel-hunks-audit.md` classifies every remaining hunk.
+   invocations, 49 `.S` wrapper invocations (45 `AS` lines in the Kbuild
+   log), 0 fallbacks, 1,572 `objtool` warnings, 13 modpost warnings, and
+   0 compiler warnings. Both kernel compatibility patch files are empty
+   (0 files); `tests/asm_kernel_simd.sh` checks SHA-256/BLAKE2s assembly
+   digests, and `tools/patches/kernel-hunks-audit.md` classifies every
+   remaining hunk.
 
 A fallback row (or a failed build caused by a fake wrapper) means the
 GCC-free claim is broken for that file; inspect the TSV record and the
@@ -188,6 +227,7 @@ The userland/system path is checked separately from the kernel smoke test:
 
 ```sh
 ./tools/build-musl.sh
+./tools/verify-musl.sh
 ./tools/musl-cc -O2 -o /tmp/hello hello.c
 /tmp/hello
 ./tools/build-busybox.sh
@@ -198,23 +238,30 @@ The userland/system path is checked separately from the kernel smoke test:
 What the current results cover:
 
 - **musl:** static `libc.a` (~2.6 MB, 1,280 objects), `crt1.o`, `crti.o`,
-  `crtn.o`, 218 headers. `musl-cc` tests cover argc/argv, environment,
-  malloc/realloc/free, stdio, qsort, file I/O, `stat`, `errno`,
-  setjmp/longjmp, fork/waitpid, fork+execl, `fflush`, direct syscalls,
-  sqrt, pthreads, object compile+link, and static TLS (host-`as`
-  assembled).
+  `crtn.o`, 218 headers. `./tools/verify-musl.sh` compiles and runs the
+  `tests/musl` suite (also invoked by `build-musl.sh`): `args_env`
+  (argc/argv, `environ`, malloc/realloc/free, qsort), `stdio`
+  (snprintf/fopen/fgets/fseek/ftell), `file` (open/read/write/lseek,
+  `stat`, mkdir, `errno`, unlink), `setjmp`/longjmp, `fork_exec`
+  (fork/waitpid/execl), `pthread` (create/join/mutex), and `tls` (static
+  `__thread` isolation). The TLS test is compiled with host `as` because
+  the replacement assembler lacks TLS relocations, and is reported as
+  `SKIP` when host `as` is unavailable.
 - **BusyBox:** 61 applets in a 433,088-byte static ELF. Ash tests cover
   functions, loops, arithmetic, pipes, command substitution, `case`,
-  redirection, and `test`; BusyBox builds from unmodified sources. Applets
-  exercised include mkdir, cat, cp, mv,
+  `>`, `>>`, `<` and `2>` redirection, and `test`; BusyBox builds from
+  unmodified sources. Applets exercised include mkdir, cat, cp, mv,
   wc, sed, head, tr, chmod, ln, readlink, find, du, grep, uname, id,
   mount/init/poweroff help, and the staged symlinks.
 - **System:** `tools/verify-system.sh` boots Linux 7.4-rc7 (or 6.12.122)
-  with a 458,240-byte initramfs, mounts proc/sys/devtmpfs, and checks
+  with the generated initramfs, mounts proc/sys/devtmpfs, and checks
   BusyBox uname, `/proc/version`, hostname, tmpfs write/read, pipes
   through tr/grep/sed, cut, symlinks, chmod, shell arithmetic, `ps`, and
   `free`. It exits 0 on `CPROC_SYSTEM: RESULT OK`; the cproc-built
-  `cproc-exit` helper terminates QEMU through isa-debug-exit.
+  `cproc-exit` helper terminates QEMU through isa-debug-exit. The
+  initramfs is assembled from a sorted file list with `cpio
+  --reproducible` (uid/gid 0, zero mtimes), so repeated builds of the same
+  staged root are byte-identical.
 
 For an interactive shell, append `cproc.mode=interactive` to the kernel
 command line; `/init` then execs `/bin/sh`.

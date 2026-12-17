@@ -36,6 +36,10 @@ static char cpp_path[4096];
 #ifndef CPROC_GCCPLUGIN
 #define CPROC_GCCPLUGIN ""
 #endif
+/* Project version, substituted by tools/build-toolchain.sh from VERSION. */
+#ifndef CPROC_VERSION
+#define CPROC_VERSION "0.3.5"
+#endif
 
 /* Host GCC is only used for the explicitly requested CPROC_FALLBACK=1
  * path (and the optional gcc-fallback.txt list).  Configurable via
@@ -225,10 +229,27 @@ errmsg(const char *fmt, ...)
 	fputc('\n', stderr);
 }
 
+static char *
+last_strstr(char *hay, const char *needle)
+{
+	char *found = NULL, *p = hay;
+	while ((p = strstr(p, needle)) != NULL) {
+		found = p;
+		p++;
+	}
+	return found;
+}
+
+/* Derive the repository root from the executable path.  Nested trees can
+ * contain more than one "/build/bin/" or "/tools/" component, so use the
+ * last matching one rather than the first, and validate that the derived
+ * root actually contains build/bin/cproc. */
 static void
 init_root(const char *argv0)
 {
 	static char exe[4096];
+	static char roots[3][4096];
+	int nroots = 0;
 	ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
 	if (n > 0) {
 		exe[n] = 0;
@@ -236,23 +257,39 @@ init_root(const char *argv0)
 		if (!realpath(argv0, exe))
 			strcpy(exe, argv0);
 	}
-	char *s = strstr(exe, "/build/bin/");
+
+	char *s = last_strstr(exe, "/build/bin/");
+	if (s) {
+		snprintf(roots[nroots], sizeof roots[nroots], "%.*s",
+		         (int)(s - exe), exe);
+		nroots++;
+	}
+	s = last_strstr(exe, "/tools/");
+	if (s) {
+		snprintf(roots[nroots], sizeof roots[nroots], "%.*s",
+		         (int)(s - exe), exe);
+		nroots++;
+	}
+	s = strrchr(exe, '/');
 	if (s) {
 		*s = 0;
-	} else {
-		s = strstr(exe, "/tools/");
-		if (s) {
+		s = strrchr(exe, '/');
+		if (s)
 			*s = 0;
-		} else {
-			s = strrchr(exe, '/');
-			if (s)
-				*s = 0;
-			s = strrchr(exe, '/');
-			if (s)
-				*s = 0;
+		snprintf(roots[nroots], sizeof roots[nroots], "%s", exe);
+		nroots++;
+	}
+
+	const char *chosen = nroots ? roots[0] : ".";
+	for (int i = 0; i < nroots; i++) {
+		snprintf(cproc_path, sizeof cproc_path, "%s/build/bin/cproc",
+		         roots[i]);
+		if (access(cproc_path, X_OK) == 0) {
+			chosen = roots[i];
+			break;
 		}
 	}
-	rootdir = xstrdup(exe);
+	rootdir = xstrdup(chosen);
 	snprintf(cproc_path, sizeof cproc_path, "%s/build/bin/cproc", rootdir);
 	snprintf(cpp_path, sizeof cpp_path, "%s/build/bin/cpp", rootdir);
 }
@@ -837,7 +874,14 @@ assemble_file(const struct depopts *dep, const struct strvec *as_flags,
 static int
 make_temp_file(char *tmpl, size_t tmplsz)
 {
-	snprintf(tmpl, tmplsz, "/tmp/cproc-asm-XXXXXX");
+	const char *dir = getenv("TMPDIR");
+	if (!dir || !*dir)
+		dir = "/tmp";
+	size_t dlen = strlen(dir);
+	if (dir[dlen - 1] == '/')
+		snprintf(tmpl, tmplsz, "%scproc-asm-XXXXXX", dir);
+	else
+		snprintf(tmpl, tmplsz, "%s/cproc-asm-XXXXXX", dir);
 	int fd = mkstemp(tmpl);
 	if (fd < 0)
 		return -1;
@@ -1027,7 +1071,8 @@ main(int argc, char **argv)
 
 	for (int i = 1; i < argc; i++)
 		if (strcmp(argv[i], "--version") == 0) {
-			puts("cproc-linux 0.3.5 (x86_64-linux-gnu) [cproc + QBE]");
+			printf("cproc-linux %s (x86_64-linux-gnu) [cproc + QBE]\n",
+			       CPROC_VERSION);
 			return 0;
 		}
 	for (int i = 1; i < argc; i++)
@@ -1640,17 +1685,21 @@ skip_listed_fallback:
 		src = inputs.v[0];
 
 	const char *fb = getenv("CPROC_FALLBACK");
+	const char *rec = getenv("CPROC_RECORD");
 	bool fallback = real_c && fb && strcmp(fb, "1") == 0;
-	if (fallback) {
+	/* CPROC_RECORD alone requests per-file records without enabling the
+	 * host-compiler fallback; the 7.4 verifier uses it that way. */
+	bool recording = real_c && ((rec && *rec) || fallback);
+	if (recording) {
 		struct buf ob, eb;
 		buf_init(&ob);
 		buf_init(&eb);
 		int rc = run_capture(cproc_args.v, &ob, &eb);
-		const char *rec = getenv("CPROC_RECORD");
 		char logbuf[4096];
-		const char *logpath = rec;
+		const char *logpath = rec && *rec ? rec : NULL;
 		if (!logpath) {
-			snprintf(logbuf, sizeof logbuf, "%s/build/compile-results.tsv", rootdir);
+			snprintf(logbuf, sizeof logbuf,
+			         "%s/build/compile-results.tsv", rootdir);
 			logpath = logbuf;
 		}
 		if (rc == 0) {
@@ -1668,6 +1717,15 @@ skip_listed_fallback:
 		if (!append_record(logpath, "cproc\terror\t%s\t%s\t%s\n", src,
 		                   out_obj ? out_obj : "", firsterr))
 			return 1;
+		if (!fallback) {
+			if (eb.len)
+				fwrite(eb.p, 1, eb.len, stderr);
+			if (firsterr[0])
+				errmsg("cproc failed for %s (%s)", src, firsterr);
+			else
+				errmsg("cproc failed for %s", src);
+			return rc;
+		}
 		if (firsterr[0])
 			errmsg("warning: cproc failed for %s (%s); falling back to gcc",
 			       src, firsterr);

@@ -11,7 +11,7 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 out=${1:-$root/build/initramfs.cpio}
 bld=$root/build/initramfs
 linux=${LINUX_SRC:-$root/linux}
-CC=${HOSTCC:-${CC:-gcc}}
+CC=${HOSTCC:-${HOST_CC:-${CC:-gcc}}}
 
 if [ ! -f "$linux/usr/gen_init_cpio.c" ]; then
 	echo "mk-initramfs: Linux source tree not found at $linux; set LINUX_SRC=/path/to/linux" >&2
@@ -23,10 +23,9 @@ mkdir -p "$bld"
 "$CC" -static -O2 -no-pie -o "$bld/init" "$root/tools/boot/init.c"
 "$CC" -static -O2 -no-pie -o "$bld/hello" "$root/tools/boot/hello.c"
 
-if [ ! -x "$bld/gen_init_cpio" ] ||
-   [ "$linux/usr/gen_init_cpio.c" -nt "$bld/gen_init_cpio" ]; then
-	"$CC" -O2 -o "$bld/gen_init_cpio" "$linux/usr/gen_init_cpio.c"
-fi
+# Rebuild the generator unconditionally: the kernel tree is re-extracted by
+# the verifier, and POSIX test has no -nt comparison.
+"$CC" -O2 -o "$bld/gen_init_cpio" "$linux/usr/gen_init_cpio.c"
 
 spec=$bld/initramfs.spec
 cat > "$spec" <<EOF

@@ -36,8 +36,24 @@ fail() {
 	exit 1
 }
 
+# Host C compiler for the static initramfs smoke binaries.  HOSTCC is the
+# canonical variable; HOST_CC is accepted as an alias.
+HOSTCC=${HOSTCC:-${HOST_CC:-gcc}}
+HOSTCC_PATH=$(command -v "$HOSTCC" 2>/dev/null || true)
+[ -n "$HOSTCC_PATH" ] ||
+	fail "missing host C compiler '$HOSTCC' (static initramfs smoke binaries)"
+static_probe=$(mktemp "${TMPDIR:-/tmp}/cproc-static-XXXXXX")
+printf '#include <stdio.h>\nint main(void){return 0;}\n' > "$static_probe"
+if ! "$HOSTCC_PATH" -static -x c -o "$static_probe.bin" "$static_probe" \
+	>/dev/null 2>&1; then
+	rm -f "$static_probe" "$static_probe.bin"
+	fail "host C compiler '$HOSTCC' cannot link -static; install a static host libc"
+fi
+rm -f "$static_probe" "$static_probe.bin"
+export HOSTCC
+
 # --- prerequisites -------------------------------------------------------
-for tool in make tar xz sha256sum qemu-system-x86_64 gcc patch; do
+for tool in make tar xz sha256sum qemu-system-x86_64 patch; do
 	command -v "$tool" >/dev/null 2>&1 || fail "missing required tool: $tool"
 done
 for f in tools/cc-cproc build/bin/cpp build/bin/cproc build/bin/cproc-qbe \

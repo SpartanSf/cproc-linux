@@ -6,13 +6,17 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BUILD=$ROOT/build
 SRC=$ROOT/toolchain
+VERSION=$(cat "$ROOT/VERSION" 2>/dev/null || echo unknown)
 PGO=${CPROC_PGO_DIR:-}
-CC=${HOSTCC:-${CC:-gcc}}
+CC=${HOSTCC:-${HOST_CC:-${CC:-gcc}}}
 AS=${AS:-as}
 LD=${LD:-ld}
 mkdir -p "$BUILD/bin" "$BUILD/obj/cproc" "$BUILD/obj/cpp"
 TMP=$(mktemp -d "$BUILD/pgo-tmp.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
+if [ -n "$PGO" ]; then
+    echo "build-toolchain: PGO corpus requested at $PGO (optional, not shipped/validated)"
+fi
 
 # Discover host toolchain include/lib paths for the generated host config.
 GCCINC=$("$CC" -print-file-name=include 2>/dev/null || true)
@@ -62,6 +66,7 @@ C_MULTIARCH_INC=$(c_escape "$MULTIARCH_INC")
     -DCPROC_GCCINC="\"$C_GCCINC\"" \
     -DCPROC_GCCLIB="\"$C_GCCLIB\"" \
     -DCPROC_GCCPLUGIN="\"$C_GCCPLUGIN\"" \
+    -DCPROC_VERSION="\"$VERSION\"" \
     -o "$ROOT/tools/cc-cproc" "$ROOT/tools/cc-cproc.c"
 
 # --- preprocessor (Zehnix cpp.c) ---
@@ -90,9 +95,11 @@ cp "$BUILD/obj/cproc/cproc" "$BUILD/bin/"
 # cproc-qbe: optional PGO+LTO when CPROC_PGO_DIR points to an external
 # training corpus (cproc/*.i and qbe/*.qbe); otherwise a portable -O2 build.
 PGO_CFLAGS="-O3 -march=native -fno-plt -flto -Wall"
-PGO_OK=0
+PGO_CPROC=disabled
+PGO_CPROC_OK=0
 if [ -n "$PGO" ] && [ -z "${CPROC_NO_PGO:-}" ] && [ -d "$PGO/cproc" ] && \
    ls "$PGO/cproc"/*.i >/dev/null 2>&1; then
+    PGO_CPROC=attempted
     GEN="$PGO_CFLAGS -fprofile-generate=$TMP/gcda-cproc"
     OBJ="$TMP/obj-cproc"
     mkdir -p "$OBJ" "$TMP/gcda-cproc"
@@ -111,12 +118,17 @@ if [ -n "$PGO" ] && [ -z "${CPROC_NO_PGO:-}" ] && [ -d "$PGO/cproc" ] && \
             if make -C "$SRC/cproc" -j"$(nproc)" objdir="$OBJ" CC="$CC" \
                     CFLAGS="$USE" LDFLAGS="$USE" "$OBJ/cproc-qbe" >/dev/null 2>&1; then
                 cp "$OBJ/cproc-qbe" "$BUILD/bin/"
-                PGO_OK=1
+                PGO_CPROC_OK=1
+                PGO_CPROC=used
             fi
         fi
     fi
+    if [ "$PGO_CPROC_OK" != 1 ]; then
+        echo "build-toolchain: cproc-qbe PGO not used (training/use stage failed); building portable -O2" >&2
+        PGO_CPROC="fallback (training failed)"
+    fi
 fi
-if [ "$PGO_OK" != 1 ]; then
+if [ "$PGO_CPROC_OK" != 1 ]; then
     make -C "$SRC/cproc" -j"$(nproc)" objdir="$BUILD/obj/cproc" \
         CC="$CC" CFLAGS="-O2 -g -Wall" "$BUILD/obj/cproc/cproc-qbe" >/dev/null
     cp "$BUILD/obj/cproc/cproc-qbe" "$BUILD/bin/"
@@ -126,9 +138,11 @@ fi
 QBE_SRC="$TMP/qbe"
 cp -a "$SRC/qbe" "$QBE_SRC"
 make -C "$QBE_SRC" clean >/dev/null 2>&1 || true
-PGO_OK=0
+PGO_QBE=disabled
+PGO_QBE_OK=0
 if [ -n "$PGO" ] && [ -z "${CPROC_NO_PGO:-}" ] && [ -d "$PGO/qbe" ] && \
    ls "$PGO/qbe"/*.qbe >/dev/null 2>&1; then
+    PGO_QBE=attempted
     QCFLAGS="-std=c99 -O3 -march=native -fno-plt -flto -Wall"
     GEN="$QCFLAGS -fprofile-generate=$TMP/gcda-qbe"
     if make -C "$QBE_SRC" -j"$(nproc)" CC="$CC" CFLAGS="$GEN" LDFLAGS="$GEN" \
@@ -147,12 +161,17 @@ if [ -n "$PGO" ] && [ -z "${CPROC_NO_PGO:-}" ] && [ -d "$PGO/qbe" ] && \
             if make -C "$QBE_SRC" -j"$(nproc)" CC="$CC" CFLAGS="$USE" \
                     LDFLAGS="$USE" qbe >/dev/null 2>&1; then
                 cp "$QBE_SRC/qbe" "$BUILD/bin/qbe"
-                PGO_OK=1
+                PGO_QBE_OK=1
+                PGO_QBE=used
             fi
         fi
     fi
+    if [ "$PGO_QBE_OK" != 1 ]; then
+        echo "build-toolchain: qbe PGO not used (training/use stage failed); building portable -O2" >&2
+        PGO_QBE="fallback (training failed)"
+    fi
 fi
-if [ "$PGO_OK" != 1 ]; then
+if [ "$PGO_QBE_OK" != 1 ]; then
     rm -rf "$TMP/qbe-base"
     cp -a "$SRC/qbe" "$TMP/qbe-base"
     make -C "$TMP/qbe-base" clean >/dev/null 2>&1 || true
@@ -161,4 +180,32 @@ if [ "$PGO_OK" != 1 ]; then
     cp "$TMP/qbe-base/qbe" "$BUILD/bin/qbe"
 fi
 
-echo "built: $BUILD/bin/{cpp,cproc,cproc-qbe,qbe}"
+echo "built: $BUILD/bin/{cpp,cproc,cproc-qbe,qbe} (version $VERSION; PGO: cproc-qbe=$PGO_CPROC qbe=$PGO_QBE)"
+case "$PGO_CPROC$PGO_QBE" in
+*attempted*|*fallback*)
+    echo "build-toolchain: warning: PGO requested but not fully applied; the training corpus under $PGO is not shipped or validated" >&2
+    ;;
+esac
+if [ -n "$PGO" ]; then
+    case "$PGO_CPROC:$PGO_QBE" in
+    *disabled*) echo "build-toolchain: warning: PGO corpus missing/disabled for one or both tools (cproc-qbe=$PGO_CPROC qbe=$PGO_QBE)" >&2 ;;
+    esac
+fi
+
+# --- version consistency gate --------------------------------------------
+# tools/cpp, cproc, cproc-qbe, qbe and the cc-cproc wrapper must all report
+# the version in VERSION; a stale hard-coded string is a release bug.
+mismatch=0
+for tool in cpp cproc cproc-qbe qbe; do
+    v=$("$BUILD/bin/$tool" --version 2>/dev/null | sed -n '1p' || true)
+    case "$v" in
+        *"$VERSION"*) ;;
+        *) echo "build-toolchain: error: $tool reports '$v', expected version $VERSION" >&2; mismatch=1 ;;
+    esac
+done
+v=$("$ROOT/tools/cc-cproc" --version 2>/dev/null | sed -n '1p' || true)
+case "$v" in
+    *"$VERSION"*) ;;
+    *) echo "build-toolchain: error: cc-cproc reports '$v', expected version $VERSION" >&2; mismatch=1 ;;
+esac
+[ "$mismatch" -eq 0 ] || exit 1

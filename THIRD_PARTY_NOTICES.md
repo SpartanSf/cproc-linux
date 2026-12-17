@@ -29,25 +29,35 @@ does not modify or replace any component license.
 ## Zehnix lineage
 
 The cproc/QBE patch sets, the standalone `cpp`, the replacement binutils
-(`as`, `ld`, `ar`, and the accompanying minimal tooling), and several
-tools/tests and architecture/design decisions originate from the **Zehnix**
-project lineage. Attribution to Zehnix is preserved in:
+(`as`, `ld`, `ar`, and the accompanying minimal tooling), the minimal
+headers, and several tools/tests and architecture/design decisions
+originate from the **Zehnix** project lineage. Attribution to Zehnix is
+preserved in:
 
 - `toolchain/cproc/ZEHNIX-PORT.md`
 - `toolchain/qbe/ZEHNIX-PORT.md`
 - source comments marked `Zehnix patch` / `Zehnix lineage`
-- `docs/attribution.md` and `docs/branding.md`
+- `docs/attribution.md`, `docs/branding.md`, and
+  `docs/zehnix-lineage.md`
 
-No separate top-level license file was present in the referenced Zehnix
-snapshot; this fork retains the Zehnix attribution and does not assert a
-replacement license for Zehnix-originated files. Consult the Zehnix tree for
-its licensing terms before redistributing those files independently.
+**License status: unresolved.** No top-level license file, SPDX identifier,
+or copyright/license header was present in the referenced Zehnix snapshot,
+and its author/URL/commit were not recorded at vendoring time. This fork
+retains the Zehnix attribution, does **not** assert a replacement license
+for Zehnix-originated files, and does not extend the project's ISC terms to
+them. Consult the Zehnix project/authors for terms before redistributing
+those files independently. See `docs/zehnix-lineage.md` for the file scope
+and the steps that would resolve the status. This notice is not legal
+advice.
 
 ## musl libc
 
 - Project: musl — C standard library
 - Version: 1.2.5, downloaded separately by `tools/build-musl.sh` (not bundled)
-- Source: <https://musl.libc.org/>
+- Source: <https://musl.libc.org/releases/musl-1.2.5.tar.gz>
+  (mirror fallback: <https://sources.buildroot.net/musl/musl-1.2.5.tar.gz>,
+  byte-identical)
+- SHA-256: `a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4`
 - License: MIT (Copyright © 2005-2020 Rich Felker, et al.); see the musl
   source tree's `COPYRIGHT` file
 - Local compatibility patch: `tools/patches/musl-cproc.patch`
@@ -57,7 +67,11 @@ its licensing terms before redistributing those files independently.
 - Project: BusyBox
 - Version: 1.37.0, downloaded separately by `tools/build-busybox.sh` (not
   bundled)
-- Source: <https://busybox.net/>
+- Source: <https://busybox.net/downloads/busybox-1.37.0.tar.bz2>
+  (mirror fallback:
+  <https://sources.buildroot.net/busybox/busybox-1.37.0.tar.bz2>,
+  byte-identical)
+- SHA-256: `3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4`
 - License: GPL-2.0; see the BusyBox source tree's `LICENSE` file
 - Local compatibility patch: none (built from unmodified 1.37.0 sources)
 

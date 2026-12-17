@@ -18,35 +18,37 @@ All results below were reproduced on 2026-12-17 against the committed
 |---|---|---|
 | Self-test suite | `./tests/self-test.sh` | **112 passed, 0 failed** |
 | Upstream cproc golden suite | `(cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)` | **206/206 tests passed** |
-| QBE test suite (native amd64) | `(cd toolchain/qbe && ln -s ../../build/bin/qbe qbe && ./tools/test.sh all)` | **All is fine!** (85 `.ssa` cases) |
+| QBE test suite (native amd64) | `(cd toolchain/qbe && ln -sf ../../build/bin/qbe qbe && ./tools/test.sh all)` | **All is fine!** (85 `.ssa` cases) |
 | Linux 7.4-rc7 GCC-free build + boot | `./tools/verify-kernel-7.4.sh` | **683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK`** |
 | Linux 6.12.122 GCC-free build + boot | `./tools/verify-kernel.sh` | **681 cproc ok (630 target + 51 host-tool), 0 gcc fallback, `CPROC_BOOT: RESULT OK`** |
-| cproc-built static musl | `./tools/build-musl.sh` + `./tools/musl-cc` tests | **PASS**: libc.a/crt, 218 headers; hello, malloc, stdio, fork/exec, pthread, setjmp, TLS |
+| cproc-built static musl | `./tools/build-musl.sh` + `./tools/verify-musl.sh` | **PASS**: libc.a/crt, 218 headers; 7/7 `tests/musl` tests |
 | cproc-built BusyBox | `./tools/build-busybox.sh` | **PASS**: 61 applets, 433,088-byte static ELF |
 | Full cproc system boot | `./tools/verify-system.sh` | **PASS**: Linux 7.4-rc7 + cproc musl + cproc BusyBox, `CPROC_SYSTEM: RESULT OK` |
 | Full system on 6.12.122 | `./tools/verify-system.sh build/src/linux-6.12.122/arch/x86/boot/bzImage` | **PASS**: `CPROC_SYSTEM: RESULT OK` |
 
 The kernel verifiers arrange failing fake `gcc`/`cc`/`g++`/`clang`
-wrappers on `PATH`, set `CPROC_GCC=/bin/false`, and record every C compile;
-they report zero fallbacks and zero forbidden compiler invocations. The
-musl and BusyBox builds are logged the same way and invoke no GCC/Clang
-for their C code.
+wrappers on `PATH`, set `CPROC_GCC=/bin/false`, and require a non-empty
+per-file compile record with zero `cproc error`, `gcc-fallback`, or
+malformed rows; they report zero fallbacks and zero forbidden compiler
+invocations. The musl and BusyBox builds are logged the same way and invoke
+no GCC/Clang for their C code. musl and BusyBox release tarballs are
+verified against pinned SHA-256 values before extraction.
 
 ## Observed build figures
 
 | Item | Linux 7.4-rc7 | Linux 6.12.122 |
 |---|---|---|
 | Kernel C compiles | 683 `CC` + 18 `HOSTCC` | 681 cproc ok (630 + 51) |
-| cproc wrapper invocations | 715 C + 44 asm-preprocess | — |
+| cproc wrapper invocations | 715 C + 49 `.S` inputs (45 Kbuild `AS`) | — |
 | gcc fallback / forbidden calls | 0 / 0 | 0 / 0 |
 | Kernel compatibility patch | **none (0 files)** | **none (0 files)** |
 | `bzImage` | 1,541,120 bytes | 1,303,552 bytes |
 | `vmlinux` | 10,938,912 bytes | 12,682,912 bytes |
-| Build wall time (16 cores) | ~38 s | ~30 s |
+| Build wall time (16 cores) | ~40–80 s (load dependent) | ~30–45 s (load dependent) |
 | `objtool` warnings | 1,572 | — |
 | modpost warnings | 13 | — |
 
-System image: BusyBox 433,088 bytes, initramfs 458,240 bytes, 61 applets.
+System image: BusyBox 433,088 bytes, initramfs 454,144 bytes, 61 applets.
 musl: `libc.a` ~2.6 MB, 1,280 objects, 218 headers, plus `crt1.o`,
 `crti.o`, `crtn.o` and empty compatibility archives.
 
@@ -105,11 +107,13 @@ musl: `libc.a` ~2.6 MB, 1,280 objects, 218 headers, plus `crt1.o`,
   (`musl-cc` handles the tested paths).
 - **Language gaps.** `__int128` division/modulo and float conversions are
   unsupported (kernel paths need only multiply/shift/arithmetic/ABI).
-  `long double` is implemented as 8-byte `double`
-  (not x86-64 80-bit), `_Complex` is unsupported, and aggregate `va_arg`
-  is limited. musl is patched accordingly (e.g. `LDBL_*`, one `semun`
-  `va_arg` case). BusyBox now builds from unmodified sources after
-  `_Pragma` support was added.
+  In the default host/kernel mode `long double` is 16-byte and initialized
+  `long double` values are rejected at codegen; musl mode
+  (`CPROC_MUSL_PREFIX`) maps it to 8-byte `double` (not x86-64 80-bit).
+  `_Complex` is unsupported, and aggregate `va_arg` is limited. musl is
+  patched accordingly (e.g. `LDBL_*`, one `semun` `va_arg` case).
+  BusyBox now builds from unmodified sources after `_Pragma` support was
+  added.
 - **BusyBox is a minimal configuration.** 61 applets (ash, init, mount,
   core file/text utilities); networking, awk, and desktop features are
   excluded.

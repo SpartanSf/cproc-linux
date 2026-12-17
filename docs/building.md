@@ -27,21 +27,24 @@ Required for the self-test suite:
 - a host C compiler named `gcc` or selectable through `CC` (the harness
   links generated objects and exercises the explicit `CPROC_FALLBACK=1`
   path; see `tests/self-test.sh`). This is independent of the GCC-free
-  kernel build claim.
+  kernel build claim;
+- `make`, `touch`, `od`, `paste`, `sort`, `cmp`, `objdump`, `nm`,
+  `readelf`, and the usual POSIX shell utilities. Host `as` is optional:
+  the SIMD-encoding cross-check is skipped when no host assembler exists.
 
 For the userland and full-system path:
 
 - `qemu-system-x86_64` and `timeout` for boot tests;
-- `curl` or `wget`, `tar`, `cpio`, and `bzip2` for downloading/extracting
-  musl, BusyBox, and assembling the initramfs;
+- `curl` or `wget`, `tar`, `cpio` (with `--reproducible`), and `bzip2`
+  for downloading/extracting musl, BusyBox, and assembling the initramfs;
 - a host C compiler for BusyBox's Kconfig/build host tools and for the
   bootstrap steps above. It does not compile the kernel, musl, or BusyBox
   C code.
 
-Optional for the legacy glibc smoke test:
-
-- a static host C library (`-static` glibc) used by
-  `tools/mk-initramfs.sh` to build its own `/init` and `/bin/hello`.
+Both kernel verifiers build static host-C smoke binaries, so the host C
+compiler must be able to link `-static` (a static host libc must be
+installed). `HOSTCC` is canonical; `HOST_CC` is accepted as an alias, and
+the verifiers preflight a static link.
 
 Optional for QBE's non-native test targets:
 
@@ -87,10 +90,17 @@ Without PGO, `cproc-qbe` is built with `-O2 -g -Wall` and `qbe` with
 directory containing `cproc/*.i` and `qbe/*.qbe`, the script runs a
 generate/train/use cycle for `cproc-qbe` (with
 `-O3 -march=native -fno-plt -flto` and profile data) and for `qbe` (with
-`-std=c99 -O3 -march=native -fno-plt -flto`). It falls back to the portable
+`-std=c99 -O3 -march=native -fno-plt -flto`). It prints the PGO status for
+each tool (`used`, `fallback`, or `disabled`) and falls back to the portable
 build if the PGO training corpus is missing or a stage fails. PGO produces
 host-specific binaries (`-march=native`), so it is optional and not
-required for reproducing the tests.
+required for reproducing the tests. The PGO corpus is not shipped or
+validated, and the published 0.3.5 figures use the portable non-PGO build.
+
+The script also checks that `cpp`, `cproc`, `cproc-qbe`, `qbe`, and
+`tools/cc-cproc` report the version in `VERSION`; a stale hard-coded string
+fails the build. `tools/cc-cproc.c` gets its version from `VERSION` at
+compile time.
 
 ## Build the replacement binutils
 
@@ -146,7 +156,7 @@ separate tree and follow the manual commands below.
 Build the host toolchain and replacement binutils first, then:
 
 ```sh
-# One-command verification (download, patch, build, boot):
+# One-command verification (download, verify hash, build, boot):
 ./tools/verify-kernel-7.4.sh
 ./tools/verify-kernel.sh          # Linux 6.12.122
 
@@ -158,9 +168,9 @@ cp configs/boot-cproc.config /path/to/linux-tree/.config
 
 The verifiers build the unmodified kernel tarballs (the compatibility
 patch files are empty slots) and use failing fake
-`gcc`/`cc`/`g++`/`clang` wrappers plus per-file compile records to prove
-there is no GCC fallback. The manual commands do not apply those patches;
-use the verifiers for the validated configurations.
+`gcc`/`cc`/`g++`/`clang` wrappers plus a required per-file compile record
+to prove there is no GCC fallback. The manual commands do not apply those
+(empty) patches; use the verifiers for the validated configurations.
 
 `tools/build-kernel.sh` runs `make` in the kernel tree with
 `ARCH=x86_64`, `CC=$ROOT/tools/cc-cproc`, `HOSTCC=$ROOT/tools/cc-cproc`,
@@ -202,24 +212,39 @@ After the toolchain and binutils are built:
 
 ```sh
 ./tools/build-musl.sh             # static musl into build/musl
+./tools/verify-musl.sh            # tests/musl against it
 ./tools/build-busybox.sh          # static BusyBox into build/busybox
 ./tools/build-system.sh           # initramfs into build/system
 ./tools/verify-system.sh          # boot + CPROC_SYSTEM: RESULT OK
 ```
 
-- `tools/build-musl.sh` downloads musl 1.2.5 if needed, applies
-  `tools/patches/musl-cproc.patch` to a working copy, and builds
-  `build/musl/{include,lib}`. See `tools/patches/folded/README.md` for
-  toolchain fixes that are already integrated.
+musl and BusyBox are fetched by `tools/fetch-verified.sh` into
+`build/src/` through a `mktemp` part file, checked against pinned SHA-256
+values, and extracted only after the check passes; a mismatched cached
+tarball is a hard error. A cached extracted source tree is reused without
+re-downloading.
+
+- `tools/build-musl.sh` downloads the pinned musl 1.2.5 release tarball
+  from the official URL (with a documented byte-identical mirror fallback),
+  verifies its SHA-256 before extracting, applies
+  `tools/patches/musl-cproc.patch` to a working copy, builds
+  `build/musl/{include,lib}`, and runs `tools/verify-musl.sh`. See
+  `tools/patches/folded/README.md` for toolchain fixes that are already
+  integrated.
+- `tools/verify-musl.sh` compiles and runs the `tests/musl` suite
+  (argc/argv, environment, malloc, stdio, qsort, file I/O, stat, errno,
+  setjmp, fork/waitpid, execl, pthread, and TLS with host `as`).
 - `tools/musl-cc` compiles and statically links a C file against that
   musl. It uses the shared cproc/QBE pipeline and host GNU `ld` for the
   final static link; it does not invoke GCC/Clang for C compilation.
-- `tools/build-busybox.sh` downloads BusyBox 1.37.0, builds it out-of-tree
-  from unmodified sources with `tools/busybox-cproc.config`, and stages
-  `build/busybox/{busybox,root}`.
+- `tools/build-busybox.sh` downloads the pinned BusyBox 1.37.0 release
+  tarball (same official-plus-mirror SHA-256 check), builds it out-of-tree
+  from unmodified sources with `tools/busybox-cproc.config`, stages
+  `build/busybox/{busybox,root}`, and runs applet/ash checks.
 - `tools/build-system.sh` copies the BusyBox root, adds a `/init` script,
-  compiles `tools/system/exitqemu.c` with `tools/musl-cc`, and writes
-  `build/system/initramfs.cpio`.
+  compiles `tools/system/exitqemu.c` with `tools/musl-cc`, and writes a
+  reproducible `build/system/initramfs.cpio` (sorted paths, uid/gid 0,
+  zero mtimes).
 - `tools/verify-system.sh [bzImage]` boots the default kernel (7.4-rc7 if
   present, else 6.12.122), runs the BusyBox applet checks, and exits 0 when
   the serial log contains `CPROC_SYSTEM: RESULT OK`.
@@ -243,10 +268,10 @@ LINUX_SRC=/path/to/linux-tree ./tools/mk-initramfs.sh
 - looks for the kernel source at `LINUX_SRC`, defaulting to
   `<repo>/linux` if unset;
 - compiles `tools/boot/init.c` and `tools/boot/hello.c` with
-  `CC=${HOSTCC:-${CC:-gcc}}` as static non-PIE binaries, and compiles the
-  kernel's `usr/gen_init_cpio.c`;
+  `CC=${HOSTCC:-${HOST_CC:-${CC:-gcc}}}` as static non-PIE binaries, and
+  compiles the kernel's `usr/gen_init_cpio.c`;
 - requires the host compiler to support `-static` (a static host C library
-  must be installed).
+  must be installed); the kernel verifiers check this before building.
 
 `tools/boot-qemu.sh <bzImage> <tag> [timeout-seconds]` boots with
 `qemu-system-x86_64 -machine pc -m 512M -smp 1 -no-reboot`, serial console

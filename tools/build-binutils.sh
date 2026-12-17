@@ -8,7 +8,7 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SRC=$ROOT/toolchain/binutils
 OUT=$ROOT/build/binutils
-CC=${HOSTCC:-gcc}
+CC=${HOSTCC:-${HOST_CC:-gcc}}
 mkdir -p "$OUT/bin" "$OUT/obj"
 
 # as/ld/ar are ported from the Zehnix toolchain and use Zehnix's packed/

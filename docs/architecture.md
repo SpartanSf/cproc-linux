@@ -216,10 +216,11 @@ with `PATH` prepended by `build/binutils/path/` and `CPROC_AS` set to
 - **No accidental GCC fallback.** `cc-cproc` never invokes GCC unless
   `CPROC_FALLBACK=1` is explicitly set. `tools/build-kernel.sh` sets
   `CPROC_GCC=/bin/false` by default and does not enable fallback, so
-  compiler probes and fallback paths cannot silently call GCC. The
-  reported 0.3.5 verification additionally used failing fake
-  `gcc`/`cc`/`g++`/`clang` wrappers on `PATH` and `CPROC_FALLBACK=1` with a
-  record file to prove zero fallbacks.
+  compiler probes and fallback paths cannot silently call GCC. The 0.3.5
+  verification additionally used failing fake `gcc`/`cc`/`g++`/`clang`
+  wrappers on `PATH` and a required `CPROC_RECORD` TSV: every row must be
+  `cproc ok`, with zero `cproc error`, `gcc-fallback`, or malformed rows,
+  and an empty fake-wrapper log.
 - **Kconfig compatibility.** `configs/boot-cproc.config` and
   `configs/cproc-tiny.config` record cproc's GCC-compatible identity and
   GCC-5.1-compatible `CONFIG_CC_IS_GCC=y`/`CONFIG_CC_VERSION_TEXT`, and
@@ -249,10 +250,13 @@ initramfs = BusyBox root + /init + /sbin/cproc-exit
 ```
 
 - `tools/build-musl.sh` builds static musl with the shared toolchain and
-  installs headers, `libc.a`, and crt objects into `build/musl/`. It applies
-  a small compatibility patch (`tools/patches/musl-cproc.patch`) for
-  cproc's 8-byte `long double`, one aggregate `va_arg` case, and x86_64
-  math/complex exclusions.
+  installs headers, `libc.a`, and crt objects into `build/musl/`. It
+  verifies the pinned musl release tarball's SHA-256 before extraction and
+  applies a small compatibility patch (`tools/patches/musl-cproc.patch`)
+  for cproc's musl-mode 8-byte `long double`, one aggregate `va_arg` case,
+  and x86_64 math/complex exclusions. `tools/verify-musl.sh` then runs the
+  `tests/musl` suite (argc/argv, environment, malloc, stdio, qsort, file
+  I/O, stat, errno, setjmp, fork/waitpid, execl, pthread, TLS).
 - `tools/musl-cc` is the userland compiler driver: cpp -> cproc-qbe -> qbe
   -> replacement `as` -> host GNU `ld`, with musl headers/crt/libc. It
   invokes no GCC/Clang for C compilation.
@@ -260,17 +264,19 @@ initramfs = BusyBox root + /init + /sbin/cproc-exit
   cproc-built musl from unmodified sources (`_Pragma` is handled by the
   compiler now). BusyBox's Kconfig host tools are the only
   host-compiler-built pieces.
-- `tools/build-system.sh` stages an initramfs and `tools/verify-system.sh`
-  boots it. `/init` mounts proc/sys/devtmpfs, runs applet checks, prints
+- `tools/build-system.sh` stages an initramfs (sorted paths, `cpio
+  --reproducible`) and `tools/verify-system.sh` boots it. `/init` mounts
+  proc/sys/devtmpfs, runs applet checks, prints
   `CPROC_SYSTEM: RESULT OK`, and exits QEMU through the cproc-built
   `cproc-exit` helper; with `cproc.mode=interactive` it execs `ash`.
 
-Long double is 8-byte `double`, `_Complex` is excluded, and TLS-using
-user objects are assembled with host `as`; see
-[status.md](status.md) for the userland caveats. The toolchain fixes needed
-by musl and BusyBox (cpp macro rescan/hide-set, `.rodata` merge
-semantics, duplicate archive members) are folded into `toolchain/` and
-archived under `tools/patches/folded/`.
+In the default host/kernel mode `long double` is 16-byte and initialized
+values are rejected at codegen; musl mode maps it to 8-byte `double`
+(not x86-64 80-bit). `_Complex` is excluded, and TLS-using user objects are
+assembled with host `as`; see [status.md](status.md) for the userland
+caveats. The toolchain fixes needed by musl and BusyBox (cpp macro
+rescan/hide-set, `.rodata` merge semantics, duplicate archive members) are
+folded into `toolchain/` and archived under `tools/patches/folded/`.
 
 ## Kernels, configs, and boot test
 
@@ -286,10 +292,12 @@ contains three captured x86_64 6.12.122 kernel configurations:
   configuration.
 
 `tools/verify-kernel.sh` and `tools/verify-kernel-7.4.sh` download the
-unmodified kernel tarballs (the compatibility patch files are empty
-slots), run `olddefconfig`, build `bzImage`, and boot it. Linux 6.12.122
-and 7.4-rc7 need no kernel source patches with the current toolchain. The 6.12.122 manual path remains available through
-`tools/build-kernel.sh`.
+unmodified kernel tarballs (SHA-256 pinned; the compatibility patch files
+are empty slots), run `olddefconfig`, build `bzImage`, and boot it. Linux
+6.12.122 and 7.4-rc7 need no kernel source patches with the current
+toolchain. The 6.12.122 manual path remains available through
+`tools/build-kernel.sh`. `QEMU_CPU=<model>` selects a QEMU CPU model, and
+`CPROC_SIMD_CHECK=1` adds the `tests/asm_kernel_simd.sh` digest check.
 
 `tools/mk-initramfs.sh` builds a legacy glibc-static smoke initramfs from
 `tools/boot/init.c` and `tools/boot/hello.c`; `tools/build-system.sh`

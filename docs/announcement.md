@@ -15,7 +15,7 @@ The system is deliberately small:
 - **Kernel:** Linux 7.4-rc7 (the current mainline rc) or 6.12.122 LTS.
 - **Libc:** static musl 1.2.5, 1,280 objects, built by cproc/QBE.
 - **Userland:** static BusyBox 1.37.0, 61 applets, 433,088 bytes.
-- **Boot image:** a 458,240-byte initramfs.
+- **Boot image:** a 454,144-byte initramfs.
 - **Result:** QEMU boots to a BusyBox `ash` shell; the automated check
   prints `CPROC_SYSTEM: RESULT OK`.
 
@@ -24,8 +24,9 @@ You can reproduce the whole thing from a clean checkout:
 ```sh
 ./tools/build-toolchain.sh
 ./tools/build-binutils.sh
-./tools/verify-kernel-7.4.sh      # download, patch, build, boot
+./tools/verify-kernel-7.4.sh      # download, verify hash, build, boot
 ./tools/build-musl.sh
+./tools/verify-musl.sh
 ./tools/build-busybox.sh
 ./tools/build-system.sh
 ./tools/verify-system.sh
@@ -49,18 +50,18 @@ console is running on a kernel compiled by cproc, linked by a replacement
 Linux 7.4-rc7:
 
 - 683 `CC` and 18 `HOSTCC` invocations;
-- 715 cproc C compilations and 45 assembly preprocessing steps;
+- 715 cproc C compilations and 49 `.S` wrapper inputs (45 Kbuild `AS`);
 - 0 GCC fallbacks, 0 forbidden compiler invocations;
 - 0 kernel source patches;
 - `bzImage` 1,541,120 bytes; `vmlinux` 10,938,912 bytes;
-- build time about 38 seconds on 16 cores;
+- build time roughly 40–80 seconds on 16 cores (host-load dependent);
 - 1,572 non-fatal `objtool` warnings and 13 modpost warnings.
 
 Linux 6.12.122 LTS:
 
 - 681 cproc-compiled files (630 target C + 51 host-tool C);
 - 0 GCC fallbacks, 0 kernel source patches;
-- `bzImage` 1,303,552 bytes; build time about 30 seconds.
+- `bzImage` 1,303,552 bytes; build time roughly 30–45 seconds.
 
 The kernel and userland builds run with failing fake `gcc`/`cc`/`g++`/
 `clang` wrappers in `PATH`, `CPROC_GCC=/bin/false`, and per-file compile
@@ -94,12 +95,14 @@ are empty slots for any future unavoidable hunk.
 That is not a claim that cproc is a drop-in GCC replacement. Honest limits
 remain: the frontend inlining mechanism has boundary conditions (see
 `toolchain/cproc/doc/inline.md`), `__int128` division and float
-conversions are unsupported, `long double` is 8-byte `double`, `_Complex`
-is unsupported, and aggregate `va_arg` is limited.
+conversions are unsupported, `long double` is 16-byte in the default
+host/kernel mode (initialized values are rejected) and 8-byte `double` only
+in musl mode, `_Complex` is unsupported, and aggregate `va_arg` is limited.
 
 Static userland links use host GNU `ld`, TLS-using user objects currently
 need host `as`, and SMP, kernel modules, and non-x86_64 targets are not
-validated. The test suites are at 112 self-tests and 206 cproc golden cases.
+validated. The test suites are at 112 self-tests, 206 cproc golden cases,
+and 7 musl userland tests.
 
 ## Why bother?
 
@@ -119,12 +122,17 @@ Three reasons.
 
 ## What's next
 
-- Retire the kernel compatibility patches by implementing the missing
-  compiler capabilities (starting with `__int128`, asm constant folding,
-  and unused static-inline emission).
+- Keep Linux 6.12.122 and 7.4-rc7 at zero kernel source patches as the
+  toolchain evolves, and re-run the verifiers in CI on every compiler
+  change.
 - Reduce the `objtool` warning count toward a warning-clean build.
 - Replace host GNU `ld` in the static userland link with the project's
   linker, and add TLS relocation support to the replacement `as`.
+- Finish the provenance work: record explicit license terms for the
+  Zehnix-lineage `cpp`/binutils/headers (currently unresolved; see
+  `docs/zehnix-lineage.md`) and keep release downloads SHA-256 pinned.
+- Broaden the `tests/musl` suite (more libc surfaces and hosted programs)
+  so the userland claim grows with the compiler.
 - Make the toolchain bootstrap smaller and more auditable.
 
 If you want to try it, the repository has one-command verifiers for every

@@ -3,6 +3,80 @@
 All notable changes to Cproc-Linux are recorded here. The project version
 is tracked in `VERSION`.
 
+## Unreleased — verification, provenance, and portability hardening
+
+This pass makes the 0.3.5 verification claims reproducible and honest; the
+project version remains 0.3.5.
+
+### Kernel verification
+
+- The 7.4-rc7 verifier now requires a non-empty `CPROC_RECORD` TSV
+  (`CPROC_FALLBACK=1` with `CPROC_GCC=/bin/false`) and fails unless every
+  row is `cproc ok`, with zero `cproc error`, `gcc-fallback`, or malformed
+  rows. It also fails when the fake `gcc`/`cc`/`g++`/`clang` wrapper log is
+  non-empty or the build log contains `falling back to gcc`.
+- `cc-cproc` records `cproc ok`/`cproc error` rows when `CPROC_RECORD` is
+  set even without enabling fallback; a cproc failure is reported directly
+  instead of invoking a host compiler.
+- Re-run result: 683 `CC` + 18 `HOSTCC`, 715 cproc C compiles (715 ok,
+  0 errors, 0 fallbacks), 49 `.S` inputs (45 Kbuild `AS`), `RESULT OK`.
+  Linux 6.12.122 also re-ran cleanly (681 cproc ok, 0 errors/fallbacks).
+- `QEMU_CPU=<model>` pins the boot CPU model; `CPROC_SIMD_CHECK=1` wires
+  `tests/asm_kernel_simd.sh` into the verifier summary. Boots with
+  `QEMU_CPU=Skylake-Client` and `QEMU_CPU=Cascadelake-Server` were
+  re-verified (`RESULT OK`; QEMU TCG warns about unsupported CPUID
+  features but boots).
+- Both verifiers standardize on `HOSTCC` (with `HOST_CC` as an alias) and
+  preflight a `-static` link instead of listing `gcc` as a prerequisite.
+
+### Downloads and userland tests
+
+- musl 1.2.5 and BusyBox 1.37.0 are fetched from their official release
+  URLs (with documented byte-identical Buildroot mirror fallbacks) through
+  the new `tools/fetch-verified.sh`, which downloads to a `mktemp` part
+  file in `build/src/` and verifies the pinned SHA-256 before extraction.
+  A mismatched cached tarball is a hard error. Provenance docs list the
+  actual URLs and hashes.
+- New `tests/musl/` suite plus `tools/verify-musl.sh` (also run by
+  `build-musl.sh`): argc/argv, environment, malloc/realloc/free, stdio,
+  qsort, file I/O, stat, errno, setjmp/longjmp, fork/waitpid/execl,
+  pthreads/mutex, and static TLS (host `as`; explicit `SKIP` when absent).
+  Result: 7 passed, 0 failed.
+- BusyBox's ash check now exercises `>`, `>>`, `<`, and `2>` redirection
+  instead of only claiming redirection coverage.
+- `tools/musl-cc` resolves `MUSL_CC_AS` given as a bare name or relative
+  path through `command -v` / a private symlink directory.
+- `tools/build-system.sh` writes a reproducible initramfs (sorted paths,
+  `cpio --reproducible`, and a stripped `cproc-exit` helper); repeated
+  builds from the same staged tree are byte-identical. Fresh-download runs
+  of musl (tarball hash verified) and BusyBox (tarball hash verified)
+  rebuilt, passed the 7-test musl suite / 61-applet checks, and the system
+  boot re-ended at `CPROC_SYSTEM: RESULT OK`.
+
+### Provenance and licensing
+
+- `docs/zehnix-lineage.md` records the unresolved status of the
+  Zehnix-lineage `cpp`, binutils, and minimal headers: no Zehnix license
+  file, SPDX identifier, copyright line, or snapshot metadata is present,
+  so Cproc-Linux does not relicense those files. `LICENSE`,
+  `THIRD_PARTY_NOTICES.md`, and `docs/attribution.md` now state this
+  explicitly.
+
+### Portability and documentation
+
+- Generated kernel/BusyBox compiler wrappers are POSIX `sh` instead of
+  `bash`; the non-POSIX `-nt` comparison is removed.
+- `cc-cproc` honours `TMPDIR`, derives its root from the last matching
+  `/build/bin/` or `/tools/` component and validates `build/bin/cproc`,
+  and takes its version string from `VERSION` at build time.
+  `build-toolchain.sh` prints PGO used/fallback status and fails on a
+  version mismatch between the built tools and `VERSION`.
+- Docs now state the self-test prerequisites, the optional host-`as`
+  cross-check, the `HOSTCC`/static-libc requirement, the actual musl test
+  coverage, `long double` behaviour (16-byte default/rejected
+  initialized values; 8-byte only in musl mode), the exact initramfs size,
+  `45` Kbuild `AS` + `49` wrapper `.S` counts, and refreshed next steps.
+
 ## 0.3.5 — 2026-12-17
 
 Zero kernel patches: Linux 6.12.122 and Linux 7.4-rc7 build from
