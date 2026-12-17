@@ -125,27 +125,18 @@ rm -rf "$KDIR"
 tar -xzf "$TARBALL" -C "$ROOT/build/src"
 [ -d "$KDIR" ] || fail "extraction did not produce $KDIR"
 
-# The kernel compatibility patch lives in
-# tools/patches/kernel-7.4-cproc.patch (copied here so the summary can count
-# its files).  Retired hunks that this toolchain no longer needs:
-#   * _Pragma is handled by the cpp (include/linux/unroll.h,
-#     include/linux/compiler-gcc.h);
-#   * __builtin_strlen folds string literals (include/linux/moduleparam.h);
-#   * asm "i" operands fold constant-initialised locals
-#     (arch/x86/include/asm/bug.h);
-#   * unused attributes/clobbers: __attribute__((optimize())) is accepted and
-#     ignored (lib/zstd/common/compiler.h);
-#   * QBE elides dead call arguments, so vmlinux.lds.S needs no unconditional
-#     section symbols and objtool needs no .Lloc_* workaround;
-#   * the replacement assembler encodes the x86 SIMD crypto primitives, so
-#     lib/crypto/{sha256.c,blake2s.c,Makefile} use their SHA-256/BLAKE2s asm.
-# What remains: no __int128 (types.h) and asm "i" operands taken from function
-# parameters, which needs call-site constant propagation into the body
-# (cpufeature.h, asm.h, nospec-branch.h; see toolchain/cproc/doc/inline.md).
-# Post-inline dead code is handled by QBE now, so seqlock.h and
-# fpu/regset.c no longer need a hunk.
-cp "$ROOT/tools/patches/kernel-7.4-cproc.patch" "$WORK/patches/kernel-7.4-cproc.patch"
-patch -p1 -d "$KDIR" < "$WORK/patches/kernel-7.4-cproc.patch"
+# No kernel source patch is required as of 0.3.5: _Pragma,
+# __builtin_strlen, constant-parameter asm immediates, __int128, dead
+# branches/arguments, and SIMD assembly are all handled by the toolchain.
+# The patch file is kept as the (currently empty) slot for any future
+# unavoidable hunk.
+KPATCH_SRC=$ROOT/tools/patches/kernel-7.4-cproc.patch
+cp "$KPATCH_SRC" "$WORK/patches/kernel-7.4-cproc.patch"
+if [ -s "$WORK/patches/kernel-7.4-cproc.patch" ]; then
+	patch -p1 -d "$KDIR" < "$WORK/patches/kernel-7.4-cproc.patch"
+else
+	echo "kernel patch: empty (building Linux $KVERSION unpatched)"
+fi
 
 # Forbidden compiler wrappers and build environment for the kernel build.
 mkdir -p "$WORK/fakebin"

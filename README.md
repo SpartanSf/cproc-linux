@@ -2,18 +2,19 @@
 
 ![Cproc-Linux](assets/wordmark.svg)
 
-**A GCC-free Linux system built on cproc + QBE — kernel 7.4-rc7, a cproc-built musl libc, and a cproc-built BusyBox, booting to a shell in QEMU.**
+**A GCC-free Linux system built on cproc + QBE — unmodified Linux 7.4-rc7 or 6.12.122, cproc-built musl libc, and cproc-built BusyBox, booting to a shell in QEMU.**
 
 Cproc-Linux is a C compiler and Linux toolchain fork built on
 [cproc](https://git.sr.ht/~mcf/cproc) and [QBE](https://c9x.me/compile/),
 with a standalone `cpp`, custom x86_64/ELF `as`/`ld`/`ar`/`nm`/`objcopy`/
-`readelf` replacements, and a bootstrap path that compiles Linux, static
-musl, and BusyBox without invoking GCC or Clang for their C code. The
+`readelf` replacements, and a bootstrap path that compiles unmodified
+Linux, static musl, and BusyBox without invoking GCC or Clang for their C
+code. No kernel source patches are needed for the verified kernels. The
 compiler and replacement binutils themselves are built with a host C
 compiler for bootstrap.
 
-- **Version:** `0.3.4` (`VERSION`)
-- **Compiler identity:** `cproc-linux 0.3.4 (x86_64-linux-gnu) [cproc + QBE]`
+- **Version:** `0.3.5` (`VERSION`)
+- **Compiler identity:** `cproc-linux 0.3.5 (x86_64-linux-gnu) [cproc + QBE]`
 - **Supported host/target:** x86_64 Linux host building x86_64 Linux systems
 - **Status and limitations:** [docs/status.md](docs/status.md)
 
@@ -24,7 +25,7 @@ utilities were all produced by cproc/QBE:
 
 ```text
 Linux version 7.4.0-rc7 (devuan@devuan)
-  (cproc-linux 0.3.4 (x86_64-linux-gnu) [cproc + QBE], GNU ld 2.44)
+  (cproc-linux 0.3.5 (x86_64-linux-gnu) [cproc + QBE], GNU ld 2.44)
 CPROC_SYSTEM: busybox BusyBox v1.37.0 multi-call binary.
 CPROC_SYSTEM: proc_version Linux version 7.4.0-rc7 ...
 CPROC_SYSTEM: applets ok
@@ -96,7 +97,7 @@ variables, PGO, and replacement-binutils usage.
 
 | Check | Result |
 |---|---|
-| `tests/self-test.sh` | 110 passed, 0 failed |
+| `tests/self-test.sh` | 112 passed, 0 failed |
 | cproc upstream golden `runtests` | 206/206 passed |
 | QBE `tools/test.sh all` (amd64) | All is fine (85 `.ssa` cases) |
 | GCC-free Linux 7.4-rc7 build + boot | 683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
@@ -111,21 +112,17 @@ zero fallbacks and zero forbidden compiler invocations.
 
 ## Known caveats
 
-- **Kernel compatibility patches are still required.** The verifiers embed
-  minimal kernel-side patches (**3 files** for each of 6.12.122 and
-  7.4-rc7) for gaps cproc does not cover yet. Former hunks retired:
-  inline-asm immediates now fold constant locals/objects, `_Pragma` is
-  supported, `__builtin_strlen` folds, unused same-TU parameters are
-  elided, QBE folds integer identities and dead branches after inlining,
-  the replacement `as` assembles the kernel's
-  SSE/SSSE3/AVX/AVX2/SHA crypto primitives, and native `__int128` is
-  implemented (two-word value model, full arithmetic/shifts/comparisons,
-  SysV ABI; 128-bit division remains unsupported). Remaining: the three
-  asm immediates that are `__always_inline` parameters
-  (`cpufeature.h`, `asm.h`, `nospec-branch.h`), which need deferred
-  second-pass function emission; see `toolchain/cproc/doc/inline.md`.
+- **No kernel source patches are needed for the verified kernels.** Linux
+  6.12.122 and 7.4-rc7 build from unmodified tarballs (the compatibility
+  patch files are empty). Everything once patched is now handled by the
+  toolchain: constant-parameter `__always_inline` expansion for asm
+  immediates, `__int128`, `_Pragma`, `__builtin_strlen`, dead-argument
+  elision, post-inline branch folding, and SSE/SSSE3/AVX/AVX2/SHA
+  assembly. The frontend inlining mechanism has documented boundaries
+  (e.g. scalar returns up to 8 bytes, no shared static locals across
+  expansions) in `toolchain/cproc/doc/inline.md`.
 - **7.4-rc7 produces 1,572 non-fatal `objtool` warnings** (unreachable
-  instructions, sibling-call/stack-frame and UACCESS patterns) plus 11
+  instructions, sibling-call/stack-frame and UACCESS patterns) plus 13
   modpost section-mismatch warnings and 0 compiler warnings. The kernel
   links and boots; the warnings are not yet clean.
 - **Bootstrap still needs a host C compiler** for the toolchain/binutils
@@ -151,10 +148,10 @@ explicit non-claims.
 
 ```text
 README.md                 Project overview, quick start, headline results
-VERSION                   Canonical project version (0.3.4)
+VERSION                   Canonical project version (0.3.5)
 LICENSE                   Licensing overview for the combined project
 THIRD_PARTY_NOTICES.md    Upstream cproc/QBE licenses and Zehnix lineage
-CHANGELOG.md              0.3.4 release notes
+CHANGELOG.md              0.3.5 release notes
 assets/                   SVG brand mark and wordmark
 docs/                     Architecture, building, testing, status, branding, attribution
 toolchain/
@@ -164,15 +161,15 @@ toolchain/
   binutils/               x86_64/ELF as, ld, ar, nm, objcopy, readelf replacements
   inc/                    Minimal freestanding headers for the Zehnix guest path
 tools/                    Build/driver/kernel/userland/system scripts and patches
-tests/                    Compiler/driver self-tests (110 assertions)
+tests/                    Compiler/driver self-tests (112 assertions)
 configs/                  Canonical kernel configs (6.12.122 baseline)
 ```
 
 `tools/` includes the verification and build entry points:
 
 - `build-toolchain.sh`, `build-binutils.sh` — bootstrap the host toolchain.
-- `verify-kernel.sh`, `verify-kernel-7.4.sh` — download, patch, build, and
-  boot Linux 6.12.122 / 7.4-rc7 with the GCC-free path.
+- `verify-kernel.sh`, `verify-kernel-7.4.sh` — download, build, and boot
+  unmodified Linux 6.12.122 / 7.4-rc7 with the GCC-free path.
 - `build-musl.sh`, `musl-cc` — build static musl with cproc and compile
   userland C against it.
 - `build-busybox.sh` — build static BusyBox with cproc + musl.
@@ -194,7 +191,7 @@ kernel outputs, musl/BusyBox, initramfs, boot logs) and the generated
   kernel/userland verification procedure.
 - [docs/status.md](docs/status.md) — supported scope, verification status,
   and known caveats.
-- [docs/announcement.md](docs/announcement.md) — 0.3.4 release announcement
+- [docs/announcement.md](docs/announcement.md) — 0.3.5 release announcement
   and project narrative.
 - [docs/branding.md](docs/branding.md) — name, tagline, palette,
   typography, mark usage, and upstream/Zehnix lineage.
@@ -206,7 +203,8 @@ Cproc-Linux is built on upstream cproc (ISC, © 2019-2026 Michael Forney; see
 `toolchain/cproc/LICENSE`) and QBE (MIT, © 2015-2026 Quentin Carbonneaux; see
 `toolchain/qbe/LICENSE`), with Zehnix lineage for the fork's port, standalone
 `cpp`, replacement binutils, and related tools. musl is MIT-licensed and
-BusyBox is GPL-2.0; both are fetched separately and patched, not bundled.
+BusyBox is GPL-2.0; both are fetched separately (musl with a small
+compatibility patch), not bundled.
 The upstream license files are preserved unchanged. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [LICENSE](LICENSE), and
 [docs/attribution.md](docs/attribution.md).

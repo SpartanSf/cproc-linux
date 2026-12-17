@@ -1,6 +1,7 @@
 TOKEN(TNONE,          )
 
 TOKEN(TEOF,           )
+TOKEN(TSTOP,          "")
 TOKEN(TNEWLINE,       )
 TOKEN(TOTHER,         )
 

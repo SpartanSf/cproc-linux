@@ -1,10 +1,11 @@
 # I built a Linux system without GCC or Clang
 
-*Draft announcement for the 0.3.4 release. Numbers are from the committed
+*Draft announcement for the 0.3.5 release. Numbers are from the committed
 verification scripts on a 16-core x86_64 host, December 2026.*
 
-Cproc-Linux 0.3.4 boots a complete Linux system whose kernel, C library,
-shell, and core utilities were all compiled by a small C compiler built on
+Cproc-Linux 0.3.5 boots a complete Linux system from **unmodified kernel
+sources** whose kernel, C library, shell, and core utilities were all
+compiled by a small C compiler built on
 [cproc](https://git.sr.ht/~mcf/cproc) and [QBE](https://c9x.me/compile/) —
 with a standalone preprocessor and custom `as`/`ld`/`ar`/`nm`/`objcopy`/
 `readelf` replacements. GCC and Clang are not invoked to compile any of it.
@@ -48,51 +49,57 @@ console is running on a kernel compiled by cproc, linked by a replacement
 Linux 7.4-rc7:
 
 - 683 `CC` and 18 `HOSTCC` invocations;
-- 715 cproc C compilations and 44 assembly preprocessing steps;
+- 715 cproc C compilations and 45 assembly preprocessing steps;
 - 0 GCC fallbacks, 0 forbidden compiler invocations;
-- `bzImage` 1,520,640 bytes; `vmlinux` 10,937,608 bytes;
-- build time about 34 seconds on 16 cores;
-- 1,572 non-fatal `objtool` warnings and 11 modpost warnings.
+- 0 kernel source patches;
+- `bzImage` 1,541,120 bytes; `vmlinux` 10,938,912 bytes;
+- build time about 38 seconds on 16 cores;
+- 1,572 non-fatal `objtool` warnings and 13 modpost warnings.
 
 Linux 6.12.122 LTS:
 
 - 681 cproc-compiled files (630 target C + 51 host-tool C);
-- 0 GCC fallbacks;
-- `bzImage` 1,246,208 bytes; build time about 29 seconds.
+- 0 GCC fallbacks, 0 kernel source patches;
+- `bzImage` 1,303,552 bytes; build time about 30 seconds.
 
 The kernel and userland builds run with failing fake `gcc`/`cc`/`g++`/
 `clang` wrappers in `PATH`, `CPROC_GCC=/bin/false`, and per-file compile
 records, so a silent fallback would fail the build and show up in the
 logs.
 
-## What is still patched
+## No kernel patches
 
-This is not a claim that cproc is a drop-in GCC replacement. The verifiers
-apply a small kernel-side compatibility patch: 3 files for each of 6.12.122 and
-7.4-rc7. The reasons are concrete compiler gaps:
+Linux 6.12.122 and 7.4-rc7 build **unpatched** with the 0.3.5 toolchain.
+Everything that once needed a kernel workaround is now handled by the
+compiler:
 
-- some inline-asm immediates are `__always_inline` parameters and need
-  deferred second-pass function emission (see
-  `toolchain/cproc/doc/inline.md`).
-
-0.3.4 retired the other former workarounds: constant asm locals and
-`const` objects fold, `_Pragma` is supported, `__builtin_strlen` folds,
-dead same-TU arguments are elided, QBE folds integer identities and dead
-branches after inlining, native `__int128` works, and the replacement
-assembler encodes the kernel's SSE/SSSE3/AVX/AVX2/SHA primitives. BusyBox
-builds from unmodified sources.
+- constant-parameter `__always_inline` expansion folds asm `"i"` operands
+  (`_static_cpu_has`, `alternative_msr_write`, `rip_rel_ptr`);
+- constant asm locals and `const` objects fold;
+- `_Pragma` and `__builtin_strlen` work;
+- native `__int128` supports the kernel's 128-bit paths;
+- QBE elides unused arguments, folds integer identities, branches through
+  phis, and inlines single-call-site helpers;
+- the replacement assembler encodes the kernel's SSE/SSSE3/AVX/AVX2/SHA
+  crypto primitives, and SHA-256/BLAKE2s assembly produces correct digests;
+- BusyBox and the verified kernels build from unmodified sources.
 
 The toolchain fixes found along the way — cpp macro rescans and token
 boundaries, QBE `foldscale`, over-aligned codegen, non-mergeable string
-literals, assembler branch layout and suffixes, archive duplicate
-basenames — are folded into the compiler tree. The remaining kernel
-patches are the roadmap: every one of them is a feature to implement in
-cproc/QBE rather than a permanent workaround.
+literals, assembler branch layout/suffixes, archive duplicate basenames,
+GAS displacement precedence — are folded into the compiler tree. None of
+the verified kernel sources are modified; `tools/patches/kernel-*.patch`
+are empty slots for any future unavoidable hunk.
 
-There are also honest userland limits: `long double` is 8-byte `double`,
-`_Complex` is unsupported, aggregate `va_arg` is limited, static userland
-links use host GNU `ld`, and TLS-using user objects currently need host
-`as`. SMP, kernel modules, and non-x86_64 targets are not validated.
+That is not a claim that cproc is a drop-in GCC replacement. Honest limits
+remain: the frontend inlining mechanism has boundary conditions (see
+`toolchain/cproc/doc/inline.md`), `__int128` division and float
+conversions are unsupported, `long double` is 8-byte `double`, `_Complex`
+is unsupported, and aggregate `va_arg` is limited.
+
+Static userland links use host GNU `ld`, TLS-using user objects currently
+need host `as`, and SMP, kernel modules, and non-x86_64 targets are not
+validated. The test suites are at 112 self-tests and 206 cproc golden cases.
 
 ## Why bother?
 

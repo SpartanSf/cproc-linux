@@ -23,6 +23,8 @@ mkexpr(enum exprkind k, struct type *t, struct expr *b)
 	e->next = NULL;
 	e->toeval = NULL;
 	e->subfn = NULL;
+	e->consthi = 0;
+	e->inlparam = false;
 
 	return e;
 }
@@ -69,7 +71,7 @@ static struct expr *mkunaryexpr(enum tokenkind, struct expr *);
  * pointer operand as address-taken, which is conservative but safe.
  */
 static void
-markobj(struct expr *e, bool addr)
+markobj_impl(struct expr *e, bool addr, bool asmdest)
 {
 	struct decl *d;
 
@@ -81,27 +83,128 @@ markobj(struct expr *e, bool addr)
 		if (d && d->kind == DECLOBJECT && d->u.obj.storage == SDAUTO) {
 			if (addr)
 				d->u.obj.addrtaken = true;
+			else if (asmdest)
+				d->u.obj.asmoutmodified = true;
 			else
 				d->u.obj.modified = true;
 		}
 		break;
 	case EXPRBITFIELD:
 	case EXPRCAST:
-		markobj(e->base, addr);
+		markobj_impl(e->base, addr, asmdest);
 		break;
 	case EXPRUNARY:
 		if (e->op == TMUL || e->op == TBAND)
-			markobj(e->base, true);
+			markobj_impl(e->base, true, asmdest);
 		break;
 	default:
 		break;
 	}
 }
 
+static void
+markobj(struct expr *e, bool addr)
+{
+	markobj_impl(e, addr, false);
+}
+
 void
 markobjmodified(struct expr *e)
 {
-	markobj(e, false);
+	markobj_impl(e, false, false);
+}
+
+void
+markasmdest(struct expr *e)
+{
+	markobj_impl(e, false, true);
+}
+
+struct expr *
+copyexpr(struct expr *e)
+{
+	struct expr *n;
+
+	if (!e)
+		return NULL;
+	n = xalloc(sizeof(*n));
+	*n = *e;
+	n->base = copyexpr(e->base);
+	n->next = copyexpr(e->next);
+	n->toeval = copyexpr(e->toeval);
+	n->subfn = NULL;
+	switch (e->kind) {
+	case EXPRCALL:
+		n->u.call.args = copyexpr(e->u.call.args);
+		break;
+	case EXPRBINARY:
+		n->u.binary.l = copyexpr(e->u.binary.l);
+		n->u.binary.r = copyexpr(e->u.binary.r);
+		break;
+	case EXPRCOND:
+		n->u.cond.t = copyexpr(e->u.cond.t);
+		n->u.cond.f = copyexpr(e->u.cond.f);
+		break;
+	case EXPRASSIGN:
+		n->u.assign.l = copyexpr(e->u.assign.l);
+		n->u.assign.r = copyexpr(e->u.assign.r);
+		break;
+	case EXPRBUILTIN:
+		n->u.builtin.arg[0] = copyexpr(e->u.builtin.arg[0]);
+		n->u.builtin.arg[1] = copyexpr(e->u.builtin.arg[1]);
+		n->u.builtin.arg[2] = copyexpr(e->u.builtin.arg[2]);
+		break;
+	case EXPRCOMPOUND:
+		n->u.compound.init = NULL;
+		break;
+	default:
+		break;
+	}
+	return n;
+}
+
+bool
+exprcontains_inlparam(struct expr *e)
+{
+	int i;
+
+	for (; e; e = e->next) {
+		if (e->inlparam)
+			return true;
+		if (exprcontains_inlparam(e->base))
+			return true;
+		if (exprcontains_inlparam(e->toeval))
+			return true;
+		switch (e->kind) {
+		case EXPRCALL:
+			if (exprcontains_inlparam(e->u.call.args))
+				return true;
+			break;
+		case EXPRBINARY:
+			if (exprcontains_inlparam(e->u.binary.l) ||
+			    exprcontains_inlparam(e->u.binary.r))
+				return true;
+			break;
+		case EXPRCOND:
+			if (exprcontains_inlparam(e->u.cond.t) ||
+			    exprcontains_inlparam(e->u.cond.f))
+				return true;
+			break;
+		case EXPRASSIGN:
+			if (exprcontains_inlparam(e->u.assign.l) ||
+			    exprcontains_inlparam(e->u.assign.r))
+				return true;
+			break;
+		case EXPRBUILTIN:
+			for (i = 0; i < 3; i++)
+				if (exprcontains_inlparam(e->u.builtin.arg[i]))
+					return true;
+			break;
+		default:
+			break;
+		}
+	}
+	return false;
 }
 
 /* 6.3.2.1 Conversion of arrays and function designators */
@@ -156,7 +259,9 @@ mkunaryexpr(enum tokenkind op, struct expr *base)
 			error(&tok.loc, "'&' operand is not an lvalue or function designator");
 		if (base->kind == EXPRBITFIELD)
 			error(&tok.loc, "cannot take address of bit-field");
-		markobj(base, true);
+		/* &*p yields p itself; it does not take the address of p. */
+		if (!(base->kind == EXPRUNARY && base->op == TMUL))
+			markobj(base, true);
 		expr = mkexpr(EXPRUNARY, mkpointertype(base->type, base->qual), base);
 		expr->op = op;
 		return expr;
@@ -885,6 +990,12 @@ primaryexpr(struct scope *s)
 			d = scopegetdecl(s, tokenstr(tok.kind), 1);
 			if (!d)
 				error(&tok.loc, "undeclared identifier: %s", tokenstr(tok.kind));
+			if (d->kind == DECLOBJECT && d->u.obj.inlsubst) {
+				e = copyexpr(d->u.obj.inlsubst);
+				e->inlparam = true;
+				next();
+				break;
+			}
 			e = mkexpr(EXPRIDENT, d->type, NULL);
 			e->qual = d->qual;
 			e->lvalue = d->kind == DECLOBJECT;
@@ -1114,9 +1225,16 @@ builtinfunc(struct scope *s, enum builtinkind kind)
 		e->u.builtin.kind = BUILTINFRAMEADDR;
 		break;
 	}
-	case BUILTINCONSTANTP:
-		e = mkconstexpr(&typeint, eval(condexpr(s))->kind == EXPRCONST);
+	case BUILTINCONSTANTP: {
+		struct expr *ce = condexpr(s);
+
+		/* A substituted inline parameter keeps the predicate value it
+		 * had in the function body: parameters are not constants to
+		 * __builtin_constant_p even when the call site passes one. */
+		e = mkconstexpr(&typeint,
+			!exprcontains_inlparam(ce) && eval(ce)->kind == EXPRCONST);
 		break;
+	}
 	case BUILTINEXPECT:
 		/* just a no-op for now */
 		/* TODO: check that the expression and the expected value have type 'long' */

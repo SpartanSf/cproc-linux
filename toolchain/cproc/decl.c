@@ -1228,6 +1228,81 @@ defineobj(struct decl *d, struct init *init, bool hasinit, struct func *f)
 	d->defined = true;
 }
 
+struct deferreddef {
+	struct decl *d;
+	struct deferreddef *next;
+};
+static struct deferreddef *deferreddefs, **deferredtail = &deferreddefs;
+
+static void
+dt_push(struct decl *d)
+{
+	struct deferreddef *e = xmalloc(sizeof *e);
+
+	e->d = d;
+	e->next = NULL;
+	*deferredtail = e;
+	deferredtail = &e->next;
+}
+
+void
+emitdeferredfuncs(void)
+{
+	struct deferreddef *e;
+	struct token savedtok, *toks;
+	struct type *t;
+	struct decl *p;
+	struct scope *s;
+	struct func *f;
+	size_t n, mark;
+	bool rec;
+
+	for (e = deferreddefs; e; e = e->next) {
+		struct decl *d = e->d;
+
+		toks = d->u.func.replaytoks;
+		n = d->u.func.nreplaytoks;
+		t = d->u.func.bodytype;
+		if (!toks || !n || toks[0].kind != TLBRACE)
+			error(&tok.loc, "internal error: bad deferred body for '%s'", d->name);
+		s = mkscope(&filescope);
+		for (p = t->u.func.params; p; p = p->next) {
+			p->value = NULL;
+			p->u.obj.modified = false;
+			p->u.obj.addrtaken = false;
+			p->u.obj.asmoutmodified = false;
+			p->u.obj.constinit_valid = false;
+			p->u.obj.constsym = NULL;
+			p->u.obj.constoff = 0;
+			p->u.obj.inlsubst = NULL;
+			if (p->name)
+				scopeputdecl(s, p);
+		}
+		f = mkfunc(d, d->name, t, s);
+		curfunc = f;
+		savedtok = tok;
+		mark = pp_ctxmark();
+		rec = pp_record_pause();
+		pp_pushtokens(toks + 1, n - 1);
+		tok = toks[0];
+		stmt(f, s);
+		if (tok.kind != TSTOP)
+			error(&savedtok.loc, "deferred body of '%s' overran its tokens", d->name);
+		pp_ctxrewind(mark);
+		tok = savedtok;
+		pp_record_resume(rec);
+		curfunc = f;
+		asmimmcheck(f);
+		curfunc = NULL;
+		if (d->u.func.isnoreturn)
+			funchlt(f);
+		emitfunc(f, d->linkage == LINKEXTERN);
+		s = delscope(s);
+		delfunc(f);
+		d->defined = true;
+	}
+}
+
 bool
 decl(struct scope *s, struct func *f)
 {
@@ -1524,7 +1599,31 @@ decl(struct scope *s, struct func *f)
 				s = funcscope;
 				f = mkfunc(d, name, t, s);
 				curfunc = f;
+				pp_record_begin();
 				stmt(f, s);
+				{
+					struct token *btoks;
+					size_t nbtoks;
+
+					btoks = pp_record_end(&nbtoks);
+					if (fs & FUNCINLINE) {
+						d->u.func.bodytoks = btoks;
+						d->u.func.nbodytoks = nbtoks;
+						funcnoteinline(f);
+					} else if (d->u.func.deferbody) {
+						d->u.func.replaytoks = btoks;
+						d->u.func.nreplaytoks = nbtoks;
+						d->u.func.bodytype = t;
+						dt_push(d);
+						d->defined = true;
+						curfunc = NULL;
+						s = delscope(s);
+						delfunc(f);
+						return true;
+					} else {
+						free(btoks);
+					}
+				}
 				/* cproc-linux: reject asm "i" operands that were
 				 * folded from a local that the body later mutates.
 				 * Runs while curfunc is still set so that the

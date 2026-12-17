@@ -22,6 +22,15 @@ struct outbuf {
 };
 static struct outbuf *out;
 
+/* cproc-linux: active frontend inline-expansion context (see stmt.c) */
+struct inlctx *inlcur;
+
+struct asmimm {
+	char *sym;
+	long long off;
+};
+static bool asmimm_resolve1(struct expr *, struct asmimm *, bool);
+
 static void
 ob_grow(size_t need)
 {
@@ -1499,6 +1508,25 @@ funcret(struct func *f, struct value *v)
 	}
 }
 
+/* Return from an expanded inline body: store the result in the call's
+ * result slot and branch to its continuation block. */
+void
+funcinlret(struct func *f, struct value *v)
+{
+	struct block *b = f->end;
+
+	if (b->jump.kind)
+		return;
+	if (inlcur && inlcur->slot && v) {
+		v = convert(f, &typeulong, inlcur->rettype, v);
+		funcinst(f, ISTOREL, 0, v, inlcur->slot);
+	}
+	if (inlcur)
+		funcjmp(f, inlcur->cont);
+	else
+		funcret(f, v);
+}
+
 void
 funchlt(struct func *f)
 {
@@ -1569,6 +1597,25 @@ scopeinchain(struct scope *s, struct scope *anc)
 		if (s == anc)
 			return true;
 	return false;
+}
+
+void
+funcnoteinline(struct func *f)
+{
+	struct decl *d = f->decl;
+	struct decl *pd;
+	unsigned long long bit;
+	int pi = 0;
+
+	for (pd = f->type->u.func.params; pd; pd = pd->next, pi++) {
+		if (pi >= 64)
+			break;
+		bit = 1ull << pi;
+		if (pd->u.obj.modified || pd->u.obj.addrtaken)
+			d->u.func.parammod |= bit;
+		if (pd->u.obj.asmoutmodified)
+			d->u.func.paramasmout |= bit;
+	}
 }
 
 void
@@ -2143,6 +2190,10 @@ static void zero(struct func *, struct value *, int, unsigned long long, unsigne
 static struct value *asmreadstack(struct func *, struct type *);
 static struct value *asmreadframe(struct func *, struct type *, unsigned long long, bool);
 
+static bool inline_expand(struct func *, struct expr *, struct decl *,
+                         struct value **);
+static unsigned long long expr_parammask(struct expr *, struct func *);
+
 struct value *
 funcexpr(struct func *f, struct expr *e)
 {
@@ -2238,6 +2289,27 @@ funcexpr(struct func *f, struct expr *e)
 		v = funcstore(f, e->type, e->qual, lval, v, QUALNONE);
 		return e->u.incdec.post ? l : v;
 	case EXPRCALL:
+		{
+			struct expr *ce0 = e->base;
+			struct decl *td0 = NULL;
+
+			if (ce0->kind == EXPRUNARY && ce0->op == TBAND)
+				ce0 = ce0->base;
+			if (ce0->kind == EXPRIDENT &&
+			    ce0->u.ident.decl->kind == DECLFUNC)
+				td0 = ce0->u.ident.decl;
+			if (td0 && td0->u.func.alwaysinline && !td0->defined &&
+			    !td0->u.func.bodytoks &&
+			    f && f->decl && f->decl != td0)
+				f->decl->u.func.deferbody = true;
+			if (td0 && td0->u.func.needsinline &&
+			    td0->u.func.bodytoks && td0->u.func.nbodytoks) {
+				struct value *iv = NULL;
+
+				if (inline_expand(f, e, td0, &iv))
+					return iv;
+			}
+		}
 		/* cproc-linux: recognize ordinary calls to the standard
 		 * memory primitives; GCC folds constant-size calls to
 		 * inline stores/moves (the kernel has ~1k such calls). */
@@ -2714,12 +2786,22 @@ funcinit(struct func *func, struct decl *d, struct init *init, bool hasinit)
 			    init->start == 0 && init->end == d->type->size &&
 			    !init->bits.before && !init->bits.after) {
 				struct expr *ce = eval(init->expr);
+				struct asmimm im;
 
 				if (ce->kind == EXPRCONST &&
 				    ((ce->type->prop & PROPINT) ||
 				     ce->type->kind == TYPEPOINTER)) {
 					d->u.obj.constinit_valid = true;
 					d->u.obj.constinit = ce->u.constant.u;
+				} else if (asmimm_resolve1(ce, &im, false)) {
+					d->u.obj.constinit_valid = true;
+					if (im.sym) {
+						d->u.obj.constsym = im.sym;
+						d->u.obj.constoff = im.off;
+					} else {
+						d->u.obj.constinit =
+							(unsigned long long)im.off;
+					}
 				}
 			}
 			src = funcexpr(func, init->expr);
@@ -3603,11 +3685,6 @@ sbprintf(struct asbuf *b, const char *fmt, ...)
 /* location of the asm statement currently being lowered (see asmerr) */
 static struct location asmloc;
 
-struct asmimm {
-	char *sym;
-	long long off;
-};
-
 /*
  * cproc-linux: objects whose constant initializer satisfied an asm "i"
  * operand.  The value is only valid if the object is never assigned and its
@@ -3707,10 +3784,8 @@ asmdeclsym(struct decl *d)
 	return v->u.name;
 }
 
-static bool asmimm_resolve(struct expr *, struct asmimm *);
-
 static bool
-asmimm_lval(struct expr *e, struct asmimm *out)
+asmimm_lval1(struct expr *e, struct asmimm *out, bool note)
 {
 	struct decl *d;
 
@@ -3725,12 +3800,12 @@ asmimm_lval(struct expr *e, struct asmimm *out)
 		return out->sym != NULL;
 	}
 	if (e->kind == EXPRUNARY && e->op == TMUL)
-		return asmimm_resolve(e->base, out);
+		return asmimm_resolve1(e->base, out, note);
 	return false;
 }
 
 static bool
-asmimm_resolve(struct expr *e, struct asmimm *out)
+asmimm_resolve1(struct expr *e, struct asmimm *out, bool note)
 {
 	struct asmimm l, r;
 	struct decl *d;
@@ -3764,20 +3839,29 @@ asmimm_resolve(struct expr *e, struct asmimm *out)
 			 * A local object whose initializer is a constant and
 			 * that is never assigned or address-taken has that
 			 * value for its whole lifetime, so it can stand in for
-			 * a constant immediate.  This is what GCC's constant
-			 * propagation gives asm "i" operands after inlining
-			 * (e.g. the kernel's __auto_type __flags in WARN).
+			 * a constant immediate.  An asm output operand writing
+			 * the object does not invalidate the value read by an
+			 * input immediate of that same asm (asm outputs are
+			 * written after all inputs are evaluated).
 			 */
-			if (!d->u.obj.constinit_valid || d->u.obj.modified ||
+			if ((!d->u.obj.constinit_valid &&
+			     !(d->u.obj.constsym && *d->u.obj.constsym)) ||
+			    d->u.obj.modified ||
 			    d->u.obj.addrtaken ||
 			    (d->qual & QUALVOLATILE) ||
 			    (d->type->qual & QUALVOLATILE) ||
 			    !((d->type->prop & PROPINT) ||
 			      d->type->kind == TYPEPOINTER))
 				return false;
-			asmimmnote(d, asmloc);
-			out->sym = NULL;
-			out->off = (long long)d->u.obj.constinit;
+			if (note)
+				asmimmnote(d, asmloc);
+			if (d->u.obj.constsym && *d->u.obj.constsym) {
+				out->sym = d->u.obj.constsym;
+				out->off = d->u.obj.constoff;
+			} else {
+				out->sym = NULL;
+				out->off = (long long)d->u.obj.constinit;
+			}
 			return true;
 		}
 		if (d->kind != DECLOBJECT && d->kind != DECLFUNC)
@@ -3787,9 +3871,9 @@ asmimm_resolve(struct expr *e, struct asmimm *out)
 		return out->sym != NULL;
 	case EXPRUNARY:
 		if (e->op == TBAND)
-			return asmimm_lval(e->base, out);
+			return asmimm_lval1(e->base, out, note);
 		if (e->op == TSUB) {
-			if (!asmimm_resolve(e->base, &l) || l.sym)
+			if (!asmimm_resolve1(e->base, &l, note) || l.sym)
 				return false;
 			out->sym = NULL;
 			out->off = -l.off;
@@ -3799,14 +3883,14 @@ asmimm_resolve(struct expr *e, struct asmimm *out)
 	case EXPRCAST:
 		if (e->type->kind == TYPEPOINTER ||
 		    (e->type->prop & PROPINT))
-			return asmimm_resolve(e->base, out);
+			return asmimm_resolve1(e->base, out, note);
 		return false;
 	case EXPRBINARY: {
 		long long lo, ro;
 		if (e->op != TADD && e->op != TSUB)
 			return false;
-		if (!asmimm_resolve(e->u.binary.l, &l) ||
-		    !asmimm_resolve(e->u.binary.r, &r))
+		if (!asmimm_resolve1(e->u.binary.l, &l, note) ||
+		    !asmimm_resolve1(e->u.binary.r, &r, note))
 			return false;
 		if (e->op == TADD) {
 			if (l.sym && r.sym)
@@ -3833,8 +3917,199 @@ asmimm_resolve(struct expr *e, struct asmimm *out)
 		out->off = l.off - r.off;
 		return true;
 	}
+	default:
+		return false;
 	}
 	return false;
+}
+
+static bool
+asmimm_resolve(struct expr *e, struct asmimm *out)
+{
+	return asmimm_resolve1(e, out, true);
+}
+
+static bool
+inl_stable(struct expr *arg, struct asmimm *imm, struct expr **subst)
+{
+	struct expr *test;
+
+	test = copyexpr(arg);
+	if (!asmimm_resolve1(test, imm, false))
+		return false;
+	if (subst)
+		*subst = copyexpr(arg);
+	return true;
+}
+
+struct inlparam {
+	struct decl *pd;
+	struct expr *arg;
+	bool subst;
+	bool materialize;
+	bool haveimm;
+	struct asmimm imm;
+	struct expr *substexpr;
+	struct value *val;
+};
+
+/* Expand a call to a frontend-inline function (one whose body has an asm
+ * immediate that needs a constant argument, or a wrapper that propagates
+ * that requirement).  Returns 1 when the call was handled (including the
+ * propagation case, where the enclosing inline function is marked and the
+ * call is replaced by a dummy value), 0 when it should be lowered normally. */
+static bool
+inline_expand(struct func *f, struct expr *e, struct decl *d, struct value **ret)
+{
+	static unsigned inlid;
+	struct type *ft, *rt;
+	struct decl *pd, *npd;
+	struct expr *arg;
+	struct inlparam *pi;
+	struct scope *s;
+	struct inlctx ctx;
+	struct token savedtok;
+	size_t mark, npar, i, nbody;
+	bool rec;
+	struct value *slot = NULL;
+
+	ft = d->type;
+	rt = ft->base;
+	while (rt->kind == TYPEARRAY || rt->kind == TYPEFUNC)
+		rt = rt->base;
+	if (ft->u.func.isvararg || ft->u.func.nparam != e->u.call.nargs)
+		return 0;
+	if (!(rt == &typevoid ||
+	      ((rt->prop & PROPINT) && rt->kind != TYPEINT128 && rt->size <= 8) ||
+	      rt->kind == TYPEPOINTER))
+		return 0;
+	npar = ft->u.func.nparam;
+	if (npar > 64)
+		return 0;
+	pi = xmalloc((npar ? npar : 1) * sizeof *pi);
+	memset(pi, 0, (npar ? npar : 1) * sizeof *pi);
+	arg = e->u.call.args;
+	for (i = 0, pd = ft->u.func.params; pd; pd = pd->next, i++, arg = arg->next) {
+		pi[i].pd = pd;
+		pi[i].arg = arg;
+		if (!(d->u.func.needmask & (1ull << i)))
+			continue;
+		if (!inl_stable(arg, &pi[i].imm, &pi[i].substexpr)) {
+			unsigned long long dmask = 0;
+
+			if (!inlcur && curfunc && curfunc->decl != d &&
+			    curfunc->decl && curfunc->decl->u.func.inlinefn) {
+				dmask = expr_parammask(arg, curfunc);
+				if (!dmask) {
+					int cnt = 0;
+					struct decl *q;
+
+					for (q = curfunc->type->u.func.params; q; q = q->next)
+						cnt++;
+					if (cnt > 0)
+						dmask = cnt >= 64 ? ~0ull
+						                  : ((1ull << cnt) - 1);
+				}
+				if (dmask) {
+					curfunc->decl->u.func.needsinline = true;
+					curfunc->decl->u.func.needmask |= dmask;
+					*ret = rt == &typevoid ? NULL : mkintconst(0);
+					free(pi);
+					return true;
+				}
+			}
+			error(&tok.loc, "asm immediate operand is not a constant expression");
+		}
+		pi[i].haveimm = true;
+		/* Substitute parameters that the body only reads.  Parameters
+		 * written by an asm output are materialised so later reads see
+		 * the output, but keep their incoming constant for an input
+		 * immediate of the same asm. */
+		if (!(d->u.func.parammod & (1ull << i)) &&
+		    !(d->u.func.paramasmout & (1ull << i)))
+			pi[i].subst = true;
+		else
+			pi[i].materialize = true;
+	}
+	/* Non-required parameters are always materialised. */
+	for (i = 0, pd = ft->u.func.params; pd; pd = pd->next, i++) {
+		if (!pi[i].subst)
+			pi[i].materialize = true;
+	}
+
+	s = mkscope(&filescope);
+	for (i = 0, pd = ft->u.func.params; pd; pd = pd->next, i++) {
+		if (!pd->name)
+			continue;
+		npd = mkdecl(pd->name, DECLOBJECT, pd->type, pd->qual, LINKNONE);
+		npd->u.obj.storage = SDAUTO;
+		if (pd->type->align > npd->u.obj.align)
+			npd->u.obj.align = pd->type->align;
+		if (pi[i].subst) {
+			npd->u.obj.inlsubst = pi[i].substexpr;
+		} else {
+			funcalloc(f, npd);
+			if (pi[i].haveimm &&
+			    !(d->u.func.parammod & (1ull << i))) {
+				npd->u.obj.constinit_valid = true;
+				if (pi[i].imm.sym) {
+					npd->u.obj.constsym = pi[i].imm.sym;
+					npd->u.obj.constoff = pi[i].imm.off;
+				} else {
+					npd->u.obj.constinit =
+						(unsigned long long)pi[i].imm.off;
+				}
+			}
+			pi[i].val = funcexpr(f, pi[i].arg);
+			pi[i].val = convert(f, npd->type, pi[i].arg->type,
+			                    pi[i].val);
+			funcstore(f, npd->type, QUALNONE,
+			          (struct lvalue){npd->value}, pi[i].val,
+			          QUALNONE);
+		}
+		scopeputdecl(s, npd);
+	}
+
+	if (rt != &typevoid)
+		slot = funcallocbytes(f, 8, 8);
+	memset(&ctx, 0, sizeof ctx);
+	ctx.rettype = rt;
+	ctx.cont = mkblock("inl_cont");
+	ctx.slot = slot;
+	ctx.prev = inlcur;
+	ctx.labelid = ++inlid;
+	inlcur = &ctx;
+
+	savedtok = tok;
+	mark = pp_ctxmark();
+	rec = pp_record_pause();
+	nbody = d->u.func.nbodytoks;
+	pp_pushtokens(d->u.func.bodytoks + 1, nbody - 1);
+	tok = d->u.func.bodytoks[0];
+	stmt(f, s);
+	if (tok.kind != TSTOP)
+		error(&savedtok.loc, "inline body of '%s' overran its tokens",
+		      d->name);
+	pp_ctxrewind(mark);
+	tok = savedtok;
+	pp_record_resume(rec);
+	inlcur = ctx.prev;
+	s = delscope(s);
+
+	if (!f->end->jump.kind)
+		funcjmp(f, ctx.cont);
+	funclabel(f, ctx.cont);
+	if (rt != &typevoid) {
+		struct value *v;
+
+		v = funcinst(f, ILOADL, 'l', slot, NULL);
+		v = convert(f, rt, &typeulong, v);
+		*ret = v;
+	} else {
+		*ret = NULL;
+	}
+	free(pi);
+	return true;
 }
 
 static void
@@ -3888,12 +4163,80 @@ asmfindlabel(struct asmlabel *labels, size_t nlabels, const char *name,
 	return -1;
 }
 
+/* Parameter bitmask of identifiers used in an expression, for detecting
+ * asm immediates that depend on inline-function parameters. */
+static unsigned long long
+asm_param_bit(struct func *f, struct decl *d)
+{
+	struct decl *p;
+	int i = 0;
+
+	for (p = f->type->u.func.params; p; p = p->next, i++) {
+		if (p == d)
+			return i < 64 ? 1ull << i : 0;
+	}
+	return 0;
+}
+
+static unsigned long long
+expr_parammask(struct expr *e, struct func *f)
+{
+	unsigned long long m = 0;
+	int i;
+
+	for (; e; e = e->next) {
+		switch (e->kind) {
+		case EXPRIDENT:
+			m |= asm_param_bit(f, e->u.ident.decl);
+			break;
+		case EXPRCONST:
+		case EXPRSTRING:
+		case EXPRTEMP:
+			break;
+		case EXPRCALL:
+			m |= expr_parammask(e->base, f);
+			m |= expr_parammask(e->u.call.args, f);
+			break;
+		case EXPRBITFIELD:
+		case EXPRINCDEC:
+		case EXPRUNARY:
+		case EXPRCAST:
+		case EXPRCOMPOUND:
+		case EXPRSIZEOF:
+			m |= expr_parammask(e->base, f);
+			break;
+		case EXPRBINARY:
+			m |= expr_parammask(e->u.binary.l, f);
+			m |= expr_parammask(e->u.binary.r, f);
+			break;
+		case EXPRCOND:
+			m |= expr_parammask(e->base, f);
+			m |= expr_parammask(e->u.cond.t, f);
+			m |= expr_parammask(e->u.cond.f, f);
+			break;
+		case EXPRASSIGN:
+			m |= expr_parammask(e->u.assign.l, f);
+			m |= expr_parammask(e->u.assign.r, f);
+			break;
+		case EXPRCOMMA:
+			m |= expr_parammask(e->base, f);
+			break;
+		case EXPRBUILTIN:
+			for (i = 0; i < 3; i++)
+				m |= expr_parammask(e->u.builtin.arg[i], f);
+			break;
+		}
+	}
+	return m;
+}
+
 /* Errors while lowering an asm statement are deferred until we know the
  * containing function survives inline filtering: cproc parses (and lowers)
  * header inline bodies eagerly, including __always_inline helpers whose asm
  * constraints only hold after inlining. */
 static jmp_buf asmerrjmp;
 static bool asmerractive;
+static bool asmskip;
 static char asmerrbuf[512];
 
 static void
@@ -7132,11 +7475,16 @@ funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
 	snprintf(lblpfx, sizeof lblpfx, ".Lcproc_asm_%u_lbl", uniq);
 	snprintf(after, sizeof after, ".Lcproc_asm_%u_after", uniq);
 	asmerractive = true;
+	asmskip = false;
 	if (setjmp(asmerrjmp)) {
 		struct value *callee;
 		struct asbuf eb = {0};
 
 		asmerractive = false;
+		if (asmskip) {
+			asmskip = false;
+			return;
+		}
 		callee = xmalloc(sizeof *callee);
 		memset(callee, 0, sizeof *callee);
 		callee->kind = VALUE_GLOBAL;
@@ -7289,8 +7637,6 @@ funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
 		}
 		o[i].out = out;
 		o[i].in = in;
-		if (out)
-			markobjmodified(o[i].expr);
 		if (o[i].tied >= 0)
 			o[i].kind = ASM_REG;
 		else if (hasreg)
@@ -7316,8 +7662,22 @@ funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
 		}
 
 		if (o[i].kind == ASM_IMM) {
-			if (!asmimm_resolve(inops[i].expr, &o[i].imm))
+			if (!asmimm_resolve(inops[i].expr, &o[i].imm)) {
+				unsigned long long pm = 0;
+
+				if (!inlcur && curfunc && curfunc->decl &&
+				    curfunc->decl->u.func.inlinefn)
+					pm = expr_parammask(inops[i].expr, curfunc);
+				if (pm) {
+					for (size_t k = 0; k < nout; k++)
+						markasmdest(inops[k].expr);
+					curfunc->decl->u.func.needsinline = true;
+					curfunc->decl->u.func.needmask |= pm;
+					asmskip = true;
+					longjmp(asmerrjmp, 1);
+				}
 				asmerr( "asm immediate operand is not a constant expression");
+			}
 		} else if (o[i].kind == ASM_REG) {
 			struct type *t = inops[i].expr->type;
 			if (!((t->prop & PROPINT) || t->kind == TYPEPOINTER))
@@ -7325,6 +7685,9 @@ funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
 		}
 	}
 
+	for (size_t i = 0; i < nops; i++)
+		if (o[i].out)
+			markasmdest(o[i].expr);
 	if (asmlower(f, tmpl, o, nops, nout, labels, nlabels, clobmask,
 	             extended, isvolatile, clobmem)) {
 		asmerractive = false;
@@ -7878,6 +8241,8 @@ static void emitfunc_emit(struct func *f, bool global);
 void
 emitfunc(struct func *f, bool global)
 {
+	if (f->decl->u.func.needsinline)
+		return;
 	funcresolvegotos(f);
 	if (f->decl->u.func.inlineonly) {
 		struct inlinefn *in;

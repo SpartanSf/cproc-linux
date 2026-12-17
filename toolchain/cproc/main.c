@@ -22,7 +22,7 @@ main(int argc, char *argv[])
 	argv0 = progname(argv[0], "cproc-qbe");
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--version") == 0) {
-			puts("cproc-qbe (Cproc-Linux) 0.3.4");
+			puts("cproc-qbe (Cproc-Linux) 0.3.5");
 			return 0;
 		}
 	}
@@ -91,6 +91,7 @@ main(int argc, char *argv[])
 				error(&tok.loc, "expected declaration or function definition");
 			}
 		}
+		emitdeferredfuncs();
 		emittentativedefns();
 	}
 

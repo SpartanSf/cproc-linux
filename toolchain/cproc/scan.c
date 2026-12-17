@@ -585,4 +585,5 @@ scan(struct token *t)
 	}
 	t->space = scanner->sawspace;
 	t->hide = false;
+	t->recgen = 0;
 }

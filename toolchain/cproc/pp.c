@@ -54,6 +54,122 @@ static struct array macros;
 /* number of macros currently undergoing expansion */
 static size_t macrodepth;
 
+/* cproc-linux: capture preprocessed tokens of inline function bodies and
+ * replay them at call sites. */
+static struct token *recbuf;
+static size_t recn, reccap;
+static bool recactive;
+static unsigned recgen, recnextgen;
+static int recdepth;
+
+struct replaybuf {
+	struct token *mem;
+	size_t mark;
+	struct replaybuf *prev;
+};
+static struct replaybuf *replaybufs;
+
+static struct frame *ctxpush(struct token *, size_t, struct macro *, bool);
+
+static void
+pp_record_tok(struct token *t)
+{
+	if (!recactive || t->recgen == recgen)
+		return;
+	t->recgen = recgen;
+	if (recn == reccap) {
+		reccap = reccap ? reccap * 2 : 256;
+		recbuf = xreallocarray(recbuf, reccap, sizeof *recbuf);
+	}
+	recbuf[recn++] = *t;
+	if (t->kind == TLBRACE)
+		recdepth++;
+	else if (t->kind == TRBRACE && --recdepth == 0)
+		recactive = false;
+}
+
+void
+pp_record_begin(void)
+{
+	recactive = true;
+	recn = 0;
+	recdepth = 0;
+	recgen = ++recnextgen;
+	if (recgen == 0)
+		recgen = ++recnextgen;
+	pp_record_tok(&tok);
+}
+
+struct token *
+pp_record_end(size_t *n)
+{
+	struct token *out;
+
+	recactive = false;
+	out = xmalloc((recn ? recn : 1) * sizeof *out);
+	if (recn)
+		memcpy(out, recbuf, recn * sizeof *out);
+	*n = recn;
+	return out;
+}
+
+bool
+pp_record_pause(void)
+{
+	bool old = recactive;
+
+	recactive = false;
+	return old;
+}
+
+void
+pp_record_resume(bool old)
+{
+	recactive = old;
+}
+
+size_t
+pp_ctxmark(void)
+{
+	return ctx.len;
+}
+
+void
+pp_pushtokens(struct token *toks, size_t n)
+{
+	struct token *mem;
+	struct replaybuf *rb;
+	size_t i;
+
+	mem = xmalloc((n + 1) * sizeof *mem);
+	for (i = 0; i < n; i++) {
+		mem[i] = toks[i];
+		mem[i].hide = true;
+	}
+	memset(&mem[n], 0, sizeof mem[n]);
+	mem[n].kind = TSTOP;
+	mem[n].hide = true;
+	rb = xmalloc(sizeof *rb);
+	rb->mem = mem;
+	rb->mark = ctx.len;
+	rb->prev = replaybufs;
+	replaybufs = rb;
+	ctxpush(mem, n + 1, NULL, n ? mem[0].space : false);
+}
+
+void
+pp_ctxrewind(size_t mark)
+{
+	if (ctx.len > mark)
+		ctx.len = mark;
+	while (replaybufs && replaybufs->mark >= mark) {
+		struct replaybuf *rb = replaybufs;
+		replaybufs = rb->prev;
+		free(rb->mem);
+		free(rb);
+	}
+}
+
 void
 ppinit(void)
 {
@@ -629,6 +745,8 @@ again:
 	case ALIAS__ATTRIBUTE:    tok.kind = T__ATTRIBUTE__; break;
 	case ALIAS__VOLATILE:     tok.kind = TVOLATILE;      break;
 	}
+	if (recactive)
+		pp_record_tok(&tok);
 }
 
 bool

@@ -21,8 +21,8 @@ corresponding kernel build/boot re-verified.
 
 ## Linux 6.12.122 (`kernel-6.12-cproc.patch`)
 
-3 files remain: `arch/x86/include/asm/cpufeature.h`,
-`arch/x86/include/asm/asm.h`, `arch/x86/include/asm/nospec-branch.h`.
+No files remain: the patch set is empty.  The kernel builds and boots
+unpatched with the shared toolchain.
 
 | Hunk | What it worked around | Class | Status |
 |---|---|---|---|
@@ -31,14 +31,14 @@ corresponding kernel build/boot re-verified.
 | `arch/x86/kernel/vmlinux.lds.S` - 3 sections emitted unconditionally | alternative.c passes section boundary symbols to no-op stubs; GCC's IPA drops the arguments | (c) | **retired**: QBE elides arguments of parameters the callee never reads (see `toolchain/qbe/inline.c:deadarg`) |
 | `arch/x86/kernel/fpu/regset.c` - compile the IA32 converters even without `CONFIG_IA32_EMULATION` | `save_fsave_header()` (static inline, reachable) references `convert_from_fxsr()`; GCC proves the call dead after inlining both `use_fxsr()` uses | (c) | **retired**: QBE folds `x &= 0` style identities, propagates the constant through `copy`/single-valued `phi`, folds constant `jnz`, prunes the dead block, and inlines the large single-call-site helper (`__fpu_restore_sig`) so the unreferenced body and its `convert_from_fxsr`/`convert_to_fxsr` references disappear. `tests/dead_branch_fold.c`, `tests/inline_once.c` |
 | `include/linux/seqlock.h` - `__scoped_seqlock_invalid_target` becomes a static inline stub | unreachable `case ss_done:` after inlining `__scoped_seqlock_next(target)` with a constant target | (c) | **retired**: same QBE machinery. `__always_inline` bodies called once are inlined, the constant target folds the case comparison chain, and the unreachable block (the only reference to the undefined extern) is dropped |
-| `arch/x86/include/asm/cpufeature.h` - `_static_cpu_has` uses `boot_cpu_has` | `%c[feature]` immediate is a function *parameter* of `__always_inline`; needs inlining + constant propagation | (c) | kept, see "asm immediates from parameters" below |
-| `arch/x86/include/asm/asm.h` - `rip_rel_ptr` returns its argument | `"i"(p)` where `p` is also the `"=r"` output of the same asm; the immediate must be the value the parameter had *before* the asm | (c)+(b) | kept, see below |
-| `arch/x86/include/asm/nospec-branch.h` - `alternative_msr_write` as a macro | `%c[feat]` immediate is a parameter; needs inlining | (c) | kept, see below |
+| `arch/x86/include/asm/cpufeature.h` - `_static_cpu_has` uses `boot_cpu_has` | `%c[feature]` immediate is a function *parameter* of `__always_inline`; needs inlining + constant propagation | (c) | **retired**: frontend call-site expansion binds constant parameters and resolves asm immediates (`tests/inline_asm_const.c`); see `toolchain/cproc/doc/inline.md` |
+| `arch/x86/include/asm/asm.h` - `rip_rel_ptr` returns its argument | `"i"(p)` where `p` is also the `"=r"` output of the same asm; the immediate must be the value the parameter had *before* the asm | (c)+(b) | **retired**: parameter is materialised with its incoming link-time constant for the input immediate while the asm output still writes the local; no code-model assumption (`tests/inline_asm_const.c`, `arch/x86/kernel/head64.c` also exercises local symbol-address initialisers) |
+| `arch/x86/include/asm/nospec-branch.h` - `alternative_msr_write` as a macro | `%c[feat]` immediate is a parameter; needs inlining | (c) | **retired**: same frontend expansion resolves `%c[feat]` from the call site (`tests/inline_asm_const.c`) |
 
 ## Linux 7.4-rc7 (`kernel-7.4-cproc.patch`)
 
-3 files remain: `arch/x86/include/asm/nospec-branch.h`,
-`arch/x86/include/asm/cpufeature.h`, `arch/x86/include/asm/asm.h`.
+No files remain: the patch set is empty.  The kernel builds and boots
+unpatched with the shared toolchain.
 
 | Hunk | What it worked around | Class | Status |
 |---|---|---|---|
@@ -55,9 +55,9 @@ corresponding kernel build/boot re-verified.
 | `tools/objtool/check.c` - skip `.Lloc_*` symbols without instructions | replacement `as` emits `STT_NOTYPE` local labels; objtool tolerates them as-is | (a, already fixed) | **retired** |
 | `include/linux/seqlock.h` | as 6.12 | (c) | **retired** |
 | `arch/x86/kernel/fpu/regset.c` | as 6.12 | (c) | **retired** |
-| `arch/x86/include/asm/nospec-branch.h` | as 6.12 | (c) | kept |
-| `arch/x86/include/asm/cpufeature.h` | as 6.12 | (c) | kept |
-| `arch/x86/include/asm/asm.h` | as 6.12 | (c)+(b) | kept |
+| `arch/x86/include/asm/nospec-branch.h` | as 6.12 | (c) | **retired** |
+| `arch/x86/include/asm/cpufeature.h` | as 6.12 (`__static_cpu_has`) | (c) | **retired** |
+| `arch/x86/include/asm/asm.h` | as 6.12 | (c)+(b) | **retired** |
 
 ## QBE passes added for the dead-code hunks
 
@@ -86,44 +86,52 @@ All of these are general optimisations; none knows about the kernel.
   blocks left a use dominated by no definition) is fixed by the same
   `constref`/`cjmpfold` iteration over pruned CFGs.
 
-## asm immediates from parameters (3 hunks, kept)
+## asm immediates from parameters (3 hunks, retired)
 
 `_static_cpu_has` (`%c[feature]`, `1 << (bit & 7)`, `&boot_cpu_data...[bit >> 3]`),
 `alternative_msr_write` (`%c[feat]`) and `rip_rel_ptr` (`"i"(p)` with `p`
 also an `"=r"` output) all need the **call site's constant** inside the
-callee's asm template.  cproc lowers asm while it parses, before any
-cross-function propagation, so the parameter is not a constant there.
+callee's asm template.  cproc lowers asm while parsing a definition, so the
+parameter is not constant there.
 
-A frontend call-site expansion was prototyped: the definition captures its
-preprocessed tokens (`pp.c:recordbegin/recordend`), a call site pushes them
-back with `tokenpush` and re-parses (`qbe.c:inline_call`), constant arguments
-are substituted for clean parameters, and an `asm goto` inside an expanded
-body gets its own label blocks.  It compiles, and it retires most of the
-kernel, but it cannot finish:
+The frontend now expands calls to inline functions whose asm immediates
+depend on a parameter, using the captured preprocessed token stream of the
+definition:
 
-1. **Forward calls.**  cproc emits a function when it is parsed, so a call to
-   an `__always_inline` function defined *later* in the translation unit
-   cannot be expanded.  The kernel has exactly this shape in the IDT entry
-   wrappers (`exc_general_protection` calls `__exc_general_protection`
-   declared just above and defined just below), so the wrapper's body is
-   emitted out of line with the unexpanded call, and the callee's asm
-   immediate cannot resolve.  Fixing this needs deferred body emission (a
-   two-pass front end), not an inliner tweak.
-2. **`__builtin_constant_p` semantics.**  GCC evaluates the predicate where it
-   is written, so a parameter is never constant inside the body; substituting
-   the argument first turns `__builtin_constant_p(size)` into 1 and
-   instantiates kernel code GCC never builds (`GENMASK`'s
-   `BUILD_BUG_ON_ZERO` in `find_next_bit`).  The prototype marks such bodies
-   as not expandable, which keeps them out of the asm-immediate path.
-3. **`rip_rel_ptr`.**  Its parameter is written by the asm's own `"=r"`
-   output, so substituting the incoming constant for later reads is only
-   valid if the template is an identity.  Under cproc's kernel code model
-   every symbol reference is already RIP-relative, so the helper *is* the
-   identity; the hunk is classified (b) and is the natural cproc-specific
-   form of `RIP_REL_REF`.
+* While parsing an inline definition, a failing asm `"i"` operand records
+  which function parameters its expression uses (`needsinline`,
+  `needmask`); the body is skipped rather than emitted with an unresolved
+  immediate.
+* At a call site, stable arguments (integer/pointer constants or link-time
+  symbol addresses, including locals with constant symbol initialisers) are
+  evaluated quietly and required parameters are bound to the call-site
+  argument.  Read-only parameters are substituted as cloned constant
+  expressions; parameters written by an asm output are materialised as local
+  slots carrying their incoming constant for the same asm's input immediate
+  while the output still updates the slot (`rip_rel_ptr` no longer assumes
+  the template is the identity).
+* `__builtin_constant_p` treats a substituted parameter value as
+  non-constant, preserving the answer the body had before expansion (the
+  kernel's `find_next_bit`/`GENMASK` pattern); a body is not refused merely
+  for mentioning it.
+* If an inline wrapper passes its own parameter to a `needsinline` helper,
+  the wrapper is marked `needsinline` for that parameter and its call sites
+  expand in turn.  A non-inline call with a non-constant immediate is
+  rejected with the usual diagnostic (`tests/inline_asm_nonconst.c`).
+* `asm goto` labels are namespaced per expansion and returns use a result
+  slot plus continuation block, so the same helper can expand multiple times
+  in one function.
+* Calls to a forward-declared `__always_inline` function capture the caller's
+  body and reparse it after the translation unit (so the callee's
+  `needsinline`/body tokens are known), covering the x86 IDT wrapper shape.
+  A direct call from a non-inline function to a forward-declared
+  `__always_inline` helper with a constant argument works
+  (`tests/inline_asm_const.c`).
 
-`toolchain/cproc/doc/inline.md` records the prototype design and these
-blockers.  The QBE-level passes above are the part that is enabled.
+Known boundaries of the pass are recorded in
+`toolchain/cproc/doc/inline.md` (scalar/pointer/void returns, static locals
+and `__func__` in expanded bodies, and transitive needsinline propagation
+through a forward-declared inline wrapper).
 
 ### x86 SIMD assembler support (retires the `lib/crypto` hunks)
 
@@ -166,10 +174,14 @@ operands (`k1..k7`) and EVEX disp8*N compression.
    `types.h` hunk is retired in both trees.  Remaining gaps (128-bit
    division/modulo, signed 128-bit `_BitInt`-style edge cases, float
    conversions, varargs) are listed there; none is used by the kernels.
-2. **Deferred function emission** (two-pass front end) so `__always_inline`
-   calls that appear before the definition can be expanded; that is the
-   precondition for retiring the three asm-immediate hunks, see
-   `toolchain/cproc/doc/inline.md`.
+2. ~~**asm immediates from parameters / forward `__always_inline` calls**~~
+   - done: frontend token-replay expansion with constant parameter binding,
+   `__builtin_constant_p` preservation, asm-output materialisation and
+   deferred reparse of callers with forward-declared `__always_inline`
+   callees retires the three remaining hunks in both kernels; see
+   `toolchain/cproc/doc/inline.md`.  Both `kernel-6.12-cproc.patch` and
+   `kernel-7.4-cproc.patch` are now empty, and both kernels build and boot
+   unpatched (default QEMU CPU, `Skylake-Client`, and `Cascadelake-Server`).
 3. ~~**SSE/AVX assembly** in the replacement assembler~~ - done: the
    `lib/crypto` hunks are retired and the kernel builds and runs its SIMD
    SHA-256/BLAKE2s again.

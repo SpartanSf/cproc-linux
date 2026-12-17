@@ -1,6 +1,8 @@
 #include <stdio.h>
 
 struct func;
+struct block;
+struct value;
 
 enum tokenkind {
 #define TOKEN(t, s) t,
@@ -22,6 +24,8 @@ struct token {
 	bool hide;
 	/* whether or not the token was preceeded by a space */
 	bool space;
+	/* cproc-linux: capture generation that already recorded this token */
+	unsigned recgen;
 	struct location loc;
 	char *lit;
 };
@@ -236,7 +240,15 @@ struct decl {
 			bool constinit_valid;
 			bool modified;
 			bool addrtaken;
+			/* an asm output operand wrote this object (see markasmdest) */
+			bool asmoutmodified;
 			unsigned long long constinit;
+			/* stable symbol address initializer (inline parameter binding) */
+			char *constsym;
+			long long constoff;
+			/* substituted compile-time constant expression for an
+			 * inlined parameter read */
+			struct expr *inlsubst;
 		} obj;
 		struct {
 			/* the function might have an "inline definition" (C11 6.7.4p7) */
@@ -250,6 +262,20 @@ struct decl {
 			bool constret_void;
 			unsigned long long constret_val;
 			bool isnoreturn;
+			/* cproc-linux: captured body tokens and parameter
+			 * constant requirements for frontend inlining */
+			struct token *bodytoks;
+			size_t nbodytoks;
+			bool needsinline;
+			unsigned long long needmask;
+			unsigned long long parammod;
+			unsigned long long paramasmout;
+			/* forward-declared inline call: parse the body again once
+			 * the whole translation unit has been seen */
+			bool deferbody;
+			struct token *replaytoks;
+			size_t nreplaytoks;
+			struct type *bodytype;
 		} func;
 		unsigned long long enumconst;
 		enum builtinkind builtin;
@@ -363,6 +389,9 @@ struct expr {
 	} u;
 	/* upper 64 bits of a PROPINT128 integer constant */
 	unsigned long long consthi;
+	/* cproc-linux: constant produced by substituting an inlined
+	 * parameter, so __builtin_constant_p keeps its original value */
+	bool inlparam;
 };
 
 struct init {
@@ -403,6 +432,13 @@ extern enum ppflags ppflags;
 void ppinit(void);
 
 void next(void);
+size_t pp_ctxmark(void);
+void pp_ctxrewind(size_t);
+void pp_pushtokens(struct token *, size_t);
+void pp_record_begin(void);
+struct token *pp_record_end(size_t *);
+bool pp_record_pause(void);
+void pp_record_resume(bool);
 bool peek(enum tokenkind);
 char *expect(enum tokenkind, const char *);
 bool consume(enum tokenkind);
@@ -524,6 +560,9 @@ struct expr *mkexpr(enum exprkind, struct type *, struct expr *);
 struct expr *expr(struct scope *);
 struct expr *assignexpr(struct scope *);
 void markobjmodified(struct expr *);
+void markasmdest(struct expr *);
+struct expr *copyexpr(struct expr *);
+bool exprcontains_inlparam(struct expr *);
 struct expr *condexpr(struct scope *);
 unsigned long long intconstexpr(struct scope *, bool);
 void delexpr(struct expr *);
@@ -546,6 +585,14 @@ struct init *parseinit(struct scope *, struct type *);
 void stmt(struct func *, struct scope *);
 void declarelabel(struct func *, struct scope *, char *);
 struct gotolabel *scopelabel(struct func *, struct scope *, char *);
+struct inlctx {
+	struct type *rettype;
+	struct block *cont;
+	struct value *slot;
+	struct inlctx *prev;
+	unsigned labelid;
+};
+extern struct inlctx *inlcur;
 struct asmoperand {
 	char *constraint;
 	char *name;
@@ -601,12 +648,15 @@ struct value *funcexpr(struct func *, struct expr *);
 void funcjmp(struct func *, struct block *);
 void funcjnz(struct func *, struct value *, struct type *, struct block *, struct block *);
 void funcret(struct func *, struct value *);
+void funcinlret(struct func *, struct value *);
 void funchlt(struct func *);
 struct gotolabel *funcgoto(struct func *, char *);
 void funcswitch(struct func *, struct value *, struct switchcases *, struct block *);
 void funcprealloc(struct func *, struct decl *);
 void funcinit(struct func *, struct decl *, struct init *, bool);
 void asmimmcheck(struct func *);
+void funcnoteinline(struct func *);
+void emitdeferredfuncs(void);
 void funcasm(struct func *, const char *, struct asmoperand *, size_t, size_t,
              char **, size_t, struct asmlabel *, size_t, bool, bool);
 struct func *mkstmtfunc(struct func *);

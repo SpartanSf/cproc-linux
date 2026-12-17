@@ -63,7 +63,8 @@ for name in driver_config driver_basic attr_align asm_thunk attr_parse \
          stmt_expr_sideeffect string_var strtod switch_ranges \
          volatile_sideeffect barrier foldload shiftzero \
          pragma_operator builtin_strlen asm_imm_const empty_inner_init \
-         local_align64 dead_argument dead_branch_fold inline_once int128; do
+         local_align64 dead_argument dead_branch_fold inline_once int128 \
+         inline_asm_const; do
 	if compile_with "$CPROC" "$name"; then
 		linkrun "$name" "$TMP/$name.o" || true
 	else
@@ -81,6 +82,20 @@ else
 		note_pass "asm_imm_modified rejected"
 	else
 		note_fail "asm_imm_modified: wrong diagnostic"
+	fi
+fi
+
+# asm "i" operands from an inlined parameter must still require a
+# compile-time constant at the call site.
+if "$CPROC" -c -o "$TMP/inline_asm_nonconst.o" \
+   "$ROOT/tests/inline_asm_nonconst.c" >"$TMP/inline_asm_nonconst.log" 2>&1; then
+	note_fail "inline_asm_nonconst: compile should have failed"
+else
+	if grep -q "asm immediate operand is not a constant expression" \
+	   "$TMP/inline_asm_nonconst.log"; then
+		note_pass "inline_asm_nonconst rejected"
+	else
+		note_fail "inline_asm_nonconst: wrong diagnostic"
 	fi
 fi
 

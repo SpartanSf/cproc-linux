@@ -39,6 +39,20 @@ declarelabel(struct func *f, struct scope *s, char *name)
 	s->labels.vals[idx].p = g;
 }
 
+static char *
+inllabelname(char *name)
+{
+	char *p;
+	size_t n;
+
+	if (!inlcur)
+		return name;
+	n = strlen(name) + 32;
+	p = xmalloc(n);
+	snprintf(p, n, "__inl%u_%s", inlcur->labelid, name);
+	return p;
+}
+
 struct gotolabel *
 scopelabel(struct func *f, struct scope *s, char *name)
 {
@@ -53,7 +67,7 @@ scopelabel(struct func *f, struct scope *s, char *name)
 				return g;
 		}
 	}
-	return funcgoto(f, name);
+	return funcgoto(f, inllabelname(name));
 }
 
 /* Emit GNU cleanup attribute calls for all declarations in a scope. */
@@ -629,8 +643,8 @@ stmt(struct func *f, struct scope *s)
 	case TRETURN:
 		next();
 		t = functype(f);
-		if (t->base != &typevoid) {
-			e = exprassign(expr(s), t->base);
+		if (inlcur ? inlcur->rettype != &typevoid : t->base != &typevoid) {
+			e = exprassign(expr(s), inlcur ? inlcur->rettype : t->base);
 			v = funcexpr(f, e);
 			delexpr(e);
 		} else if (tok.kind != TSEMICOLON) {
@@ -646,7 +660,10 @@ stmt(struct func *f, struct scope *s)
 			v = NULL;
 		}
 		runcleanups_to(f, s, NULL);
-		funcret(f, v);
+		if (inlcur)
+			funcinlret(f, v);
+		else
+			funcret(f, v);
 		expect(TSEMICOLON, "after 'return' statement");
 		break;
 

@@ -7,7 +7,7 @@
 #      its sha256 against the kernel.org hash,
 #   2. extracts a fresh tree, runs mrproper, and installs
 #      configs/boot-cproc.config,
-#   3. applies the minimal cproc kernel compatibility patch (see below),
+#   3. optionally applies a kernel compatibility patch (currently empty),
 #   4. builds olddefconfig + bzImage through tools/build-kernel.sh with
 #      failing gcc/cc/g++/clang PATH wrappers and CPROC_GCC=/bin/false,
 #      recording every cc-cproc compile result,
@@ -78,23 +78,16 @@ make -C "$KDIR" ARCH=x86_64 mrproper > "$ROOT/build/kernel-mrproper.log" 2>&1 ||
 	fail "mrproper failed (see build/kernel-mrproper.log)"
 cp "$ROOT/configs/boot-cproc.config" "$KDIR/.config"
 
-# --- minimal cproc kernel compatibility patch ----------------------------
-# The patch lives in tools/patches/kernel-6.12-cproc.patch so every hunk is
-# reviewable in one place.  It now only contains hunks that are still needed:
-#   * cproc has no __int128/__SIZEOF_INT128__, so u128 needs a struct
-#     fallback (include/linux/types.h);
-#   * asm "i" operands that are function parameters cannot be folded without
-#     inlining (cpufeature.h static_cpu_has, asm.h rip_rel_ptr,
-#     nospec-branch.h alternative_msr_write);
-# Retired by the toolchain, no longer patched here:
-#   * asm "i" operands folded from constant-initialised locals
-#     (arch/x86/include/asm/bug.h) - the cproc frontend folds them;
-#   * dead call arguments (vmlinux.lds.S section symbols) - QBE elides them;
-#   * post-inline dead code - QBE folds constants through slots/copies/phis,
-#     prunes the dead blocks and inlines single-call-site helpers, so
-#     fpu/regset.c and include/linux/seqlock.h need no hunk.
-patch -p1 -d "$KDIR" < "$ROOT/tools/patches/kernel-6.12-cproc.patch"
-
+# --- optional kernel compatibility patch --------------------------------
+# The historical cproc workarounds are retired: no kernel source changes
+# are needed.  tools/patches/kernel-6.12-cproc.patch is kept as the
+# (currently empty) slot for any future unavoidable hunk.
+KPATCH=$ROOT/tools/patches/kernel-6.12-cproc.patch
+if [ -s "$KPATCH" ]; then
+	patch -p1 -d "$KDIR" < "$KPATCH"
+else
+	echo "kernel patch: empty (building Linux $KVERSION unpatched)"
+fi
 # --- 3. GCC-free kernel build --------------------------------------------
 rm -f "$RECORD" "$FORBIDDEN_LOG"
 mkdir -p "$FORBIDDEN_DIR"
@@ -211,7 +204,11 @@ bzimage_sha=$(sha256sum "$bzimage" | awk '{print $1}')
 	echo "kernel: Linux $KVERSION"
 	echo "tarball: $TARBALL"
 	echo "tarball sha256: $actual_sha256 (OK)"
-	echo "kernel tree: $KDIR (fresh extract + minimal cproc compatibility patch)"
+	if [ -s "$KPATCH" ]; then
+		echo "kernel tree: $KDIR (fresh extract + compatibility patch)"
+	else
+		echo "kernel tree: $KDIR (fresh extract, unpatched)"
+	fi
 	echo "build log: $LOG"
 	echo "compile record: $RECORD"
 	echo "build start/end UTC: $start_ts .. $end_ts"

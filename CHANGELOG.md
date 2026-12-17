@@ -3,6 +3,59 @@
 All notable changes to Cproc-Linux are recorded here. The project version
 is tracked in `VERSION`.
 
+## 0.3.5 — 2026-12-17
+
+Zero kernel patches: Linux 6.12.122 and Linux 7.4-rc7 build from
+unmodified released tarballs and boot with the cproc toolchain. Both
+`tools/patches/kernel-*.patch` files are now empty (0 bytes).
+
+### Constant-parameter inline expansion
+
+The remaining three hunks (`cpufeature.h`, `nospec-branch.h`, `asm.h`)
+were asm `"i"` immediates that are parameters of `__always_inline`
+helpers. The cproc frontend now:
+
+- captures preprocessed inline function bodies and marks definitions
+  whose asm `"i"` operand depends on a parameter (`needsinline` with a
+  need mask), skipping out-of-line emission for them;
+- expands `__always_inline`/inline calls with stable constant or
+  symbol-address arguments, substituting read-only constant parameters as
+  `inlparam` expressions while preserving `__builtin_constant_p(param) == 0`
+  inside the expanded body;
+- materialises parameters written by an asm output while keeping their
+  incoming constant metadata for input immediates of the same asm (so
+  `rip_rel_ptr` uses the real asm template, including local
+  symbol-address initialisers);
+- supports wrapper propagation, per-expansion label namespacing for
+  `asm goto`, result slots/continuations for returns, and deferred
+  reparse of callers of forward-declared `__always_inline` functions;
+- still rejects non-constant call-site immediates with a normal
+  diagnostic.
+
+Documented boundaries (`toolchain/cproc/doc/inline.md`): expanded returns
+are limited to `void` and scalar/pointer types up to 8 bytes; static
+locals in expanded bodies are not shared across multiple expansions;
+`__func__` resolves to the caller name; taking the address of such a
+function leaves no out-of-line body; transitive propagation through a
+forward-declared inline wrapper is not retroactive. None of the verified
+kernel paths rely on those cases.
+
+### Tests and verification
+
+- Self-tests: **112 passed, 0 failed** (new `inline_asm_const`,
+  `inline_asm_nonconst` negative case).
+- cproc golden: **206/206**; QBE suite all fine.
+- Linux 6.12.122: unpatched, 681 cproc ok (630 + 51), 0 gcc fallback,
+  30 s, boot OK, `bzImage` 1,303,552 bytes.
+- Linux 7.4-rc7: unpatched, `CC=683` + `HOSTCC=18`, `AS=45`, 0 fallback,
+  38 s, boot OK, `bzImage` 1,541,120 bytes; warnings 1,585 lines (1,572
+  objtool, 13 modpost, 0 compiler).
+- Extra CPU-model boots for both kernels (`Skylake-Client`,
+  `Cascadelake-Server`): `CPROC_BOOT: RESULT OK`.
+- musl (1,280 objects, 218 headers), BusyBox (61 applets), and full system
+  boot on both kernels: OK.
+- `VERSION` and tool strings bumped to `0.3.5`.
+
 ## 0.3.4 — 2026-12-17
 
 Native `__int128` support, retiring the `u128` kernel workaround. Both
