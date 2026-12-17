@@ -203,6 +203,26 @@ changeext(const char *name, const char *ext)
 	return result;
 }
 
+/* Like changeext, but keeps the directory part: "d/out.o" -> "d/out.d". */
+static char *
+changeext_path(const char *name, const char *ext)
+{
+	const char *slash = strrchr(name, '/');
+	const char *dot = strrchr(name, '.');
+	size_t stem;
+	char *result;
+
+	if (dot != NULL && (slash == NULL || dot > slash) && dot[1] != '\0')
+		stem = (size_t)(dot - name);
+	else
+		stem = strlen(name);
+	result = xmalloc(stem + strlen(ext) + 2);
+	memcpy(result, name, stem);
+	result[stem] = '.';
+	strcpy(result + stem + 1, ext);
+	return result;
+}
+
 static int
 spawn(pid_t *pid, struct array *args)
 {
@@ -488,6 +508,7 @@ main(int argc, char *argv[])
 	struct input *input;
 	size_t i;
 	int nosse = 0; /* Zehnix patch: -mno-sse -> qbe -no-sse */
+	int dep_md = 0, dep_has_mf = 0, dep_has_mt = 0;
 
 	argv0 = progname(argv[0], "cproc");
 	for (int i = 1; i < argc; i++) {
@@ -787,11 +808,18 @@ ignore:
 						last = PREPROCESS;
 				} else if (strcmp(arg, "-MD") == 0 || strcmp(arg, "-MMD") == 0) {
 					arrayaddptr(&stages[PREPROCESS].cmd, arg);
-				} else if (strcmp(arg, "-MT") == 0 || strcmp(arg, "-MF") == 0) {
-					if (!--argc)
-						usage(NULL);
-					arrayaddptr(&stages[PREPROCESS].cmd, arg);
-					arrayaddptr(&stages[PREPROCESS].cmd, *++argv);
+					dep_md = 1;
+				} else if (strncmp(arg, "-MT", 3) == 0 || strncmp(arg, "-MQ", 3) == 0) {
+					const char *v = arg[3] ? arg + 3 : nextarg(&argv);
+					arrayaddptr(&stages[PREPROCESS].cmd,
+					            arg[3] ? (arg[2] == 'Q' ? "-MQ" : "-MT") : arg);
+					arrayaddptr(&stages[PREPROCESS].cmd, v);
+					dep_has_mt = 1;
+				} else if (strncmp(arg, "-MF", 3) == 0) {
+					const char *v = arg[3] ? arg + 3 : nextarg(&argv);
+					arrayaddptr(&stages[PREPROCESS].cmd, "-MF");
+					arrayaddptr(&stages[PREPROCESS].cmd, v);
+					dep_has_mf = 1;
 				} else {
 					usage(NULL);
 				}
@@ -871,6 +899,23 @@ ignore:
 	/* -no-sse is meaningless on the i386 backend (it never emits SSE). */
 	if (nosse && strcmp(qbearch, "i386") != 0)
 		arrayaddptr(&stages[CODEGEN].cmd, "-no-sse");
+
+	/* GCC naming for -MD/-MMD with -c: "-o out.o" writes out.d and
+	 * names out.o as the dependency target.  The preprocessing stage
+	 * writes to a pipe and never sees the object name, so pass both
+	 * explicitly unless the user chose them. */
+	if (dep_md && last == ASSEMBLE && output != NULL &&
+	    strcmp(output, "-") != 0) {
+		char *dpath = changeext_path(output, "d");
+		if (!dep_has_mf) {
+			arrayaddptr(&stages[PREPROCESS].cmd, "-MF");
+			arrayaddptr(&stages[PREPROCESS].cmd, dpath);
+		}
+		if (!dep_has_mt) {
+			arrayaddptr(&stages[PREPROCESS].cmd, "-MT");
+			arrayaddptr(&stages[PREPROCESS].cmd, output);
+		}
+	}
 
 	for (i = 0; i < countof(stages); ++i)
 		stages[i].cmdbase = stages[i].cmd.len;

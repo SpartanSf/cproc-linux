@@ -53,6 +53,10 @@ static const struct cpp_opts *g_opts = NULL;
  */
 static const char *cpp_cur_file = "";
 static int         cpp_cur_line = 1;
+/* Directory of the file currently being read (for __has_include("...")
+ * and the quoted-include search).  Points into process_file()'s dir
+ * buffer, saved/restored around includes. */
+static const char *cpp_cur_dir = "";
 static int         cpp_counter = 0;
 /* Set by expand_text() when a function-like macro invocation runs off
  * the end of the text it was given: the call continues on a later source
@@ -61,20 +65,107 @@ static int         cpp_unterminated = 0;
 static int         cpp_expand_top = 0;
 
 /*
- * Directory the `#include <...>` fallback searches.  It is "/usr/include"
- * on a target where the sysroot is the live root, and something else when
- * the preprocessor runs on a host against a staged tree (tests, the
- * host-side cproc/QBE check), where the host's own headers would be
- * wrong answers.  ZEHNIX_CPP_SYSINC overrides it.
+ * Include search chain.  cpp_main supplies every directory (including the
+ * built-in system directories) in cpp_opts, tagged with an
+ * include class.  The chain puts the classes in GCC order regardless of
+ * where they appeared on the command line:
+ *
+ *   quoted: dir of the including file, -iquote, -I, -isystem/system,
+ *           -idirafter
+ *   angle:  -I, -isystem/system, -idirafter
+ *
+ * Every opened file remembers its position in the chain so #include_next
+ * continues after the directory that supplied it, including when the
+ * header was itself reached through #include_next.
  */
-static const char *cpp_sysinc(void)
+struct incchain {
+    const char *dir;
+    size_t      len;
+    int         system;
+    int         kind;
+};
+static struct incchain *include_chain = NULL;
+static int ninclude_chain = 0;
+
+static size_t
+dir_len(const char *d)
 {
-    static const char *dir = NULL;
-    if (dir == NULL) {
-        const char *e = getenv("ZEHNIX_CPP_SYSINC");
-        dir = (e != NULL && *e != '\0') ? e : "/usr/include";
+    size_t n = strlen(d);
+    while (n > 1 && d[n - 1] == '/')
+        n--;
+    return n;
+}
+
+static int
+inc_kind_of(const struct cpp_opts *opts, int i)
+{
+    if (opts->inc_kind != NULL)
+        return opts->inc_kind[i];
+    return (opts->inc_system != NULL && opts->inc_system[i])
+        ? CPP_INC_ISYSTEM : CPP_INC_I;
+}
+
+static void
+build_include_chain(const struct cpp_opts *opts)
+{
+    static const int order[] = {
+        CPP_INC_QUOTE, CPP_INC_I, CPP_INC_ISYSTEM, CPP_INC_BUILTIN,
+        CPP_INC_IDIRAFTER
+    };
+
+    free(include_chain);
+    include_chain = NULL;
+    ninclude_chain = 0;
+    if (opts == NULL)
+        return;
+    include_chain = (struct incchain *)
+        malloc((size_t)opts->ninc_dirs * sizeof(*include_chain));
+    if (include_chain == NULL && opts->ninc_dirs > 0) {
+        fprintf(stderr, "cpp: out of memory\n");
+        exit(1);
     }
-    return dir;
+    for (size_t k = 0; k < sizeof(order) / sizeof(order[0]); k++) {
+        for (int i = 0; i < opts->ninc_dirs; i++) {
+            int kind = inc_kind_of(opts, i);
+            if (kind != order[k])
+                continue;
+            /* -nostdinc removes the built-in system directories but
+             * keeps explicitly named -isystem/-idirafter ones, as GCC
+             * does. */
+            if (opts->nostdinc && kind == CPP_INC_BUILTIN)
+                continue;
+            include_chain[ninclude_chain].dir = opts->inc_dirs[i];
+            include_chain[ninclude_chain].len = dir_len(opts->inc_dirs[i]);
+            include_chain[ninclude_chain].system =
+                (kind == CPP_INC_ISYSTEM || kind == CPP_INC_BUILTIN ||
+                 kind == CPP_INC_IDIRAFTER);
+            include_chain[ninclude_chain].kind = kind;
+            ninclude_chain++;
+        }
+    }
+}
+
+/* First chain entry an angle-bracket include may use (skips -iquote). */
+static int
+chain_angle_start(void)
+{
+    int i = 0;
+    while (i < ninclude_chain && include_chain[i].kind == CPP_INC_QUOTE)
+        i++;
+    return i;
+}
+
+/* Exact directory match of a directory that supplied the current file. */
+static int
+chain_index_of_dir(const char *dir)
+{
+    size_t n = dir_len(dir);
+    for (int i = 0; i < ninclude_chain; i++) {
+        if (include_chain[i].len == n &&
+            memcmp(include_chain[i].dir, dir, n) == 0)
+            return i;
+    }
+    return -1;
 }
 
 static unsigned char cpp_ids[256], cpp_idc[256];
@@ -455,7 +546,32 @@ static void define_macro(const char *name, int is_func, int is_variadic,
     }
 }
 
-static char *clean_source(const char *raw)
+/* Output offsets at which cleaning removed a physical newline (a line
+ * splice).  They are what keeps __LINE__ and the line numbers of later
+ * lines equal to the physical file despite joining spliced lines. */
+struct splicevec {
+    size_t *v;
+    int     n;
+    int     cap;
+};
+
+static void
+splice_add(struct splicevec *sv, size_t off)
+{
+    if (sv->n == sv->cap) {
+        int cap = sv->cap ? sv->cap * 2 : 32;
+        size_t *nv = (size_t *)realloc(sv->v, (size_t)cap * sizeof(size_t));
+        if (nv == NULL) {
+            fprintf(stderr, "cpp: out of memory\n");
+            exit(1);
+        }
+        sv->v = nv;
+        sv->cap = cap;
+    }
+    sv->v[sv->n++] = off;
+}
+
+static char *clean_source(const char *raw, struct splicevec *sv)
 {
     /* Join backslash-newline and replace comments with spaces.
      * The result is never longer than the input, so write in place into a
@@ -480,10 +596,12 @@ static char *clean_source(const char *raw)
         }
         if (c == '\\') {
             if (p[1] == '\n') {
+                splice_add(sv, (size_t)(o - out));
                 p += 2;
                 continue;
             }
             if (p[1] == '\r' && p[2] == '\n') {
+                splice_add(sv, (size_t)(o - out));
                 p += 3;
                 continue;
             }
@@ -507,8 +625,16 @@ static char *clean_source(const char *raw)
                     continue;
                 }
                 if (cc == '\\') {
-                    if (p[1] == '\n') { p += 2; continue; }
-                    if (p[1] == '\r' && p[2] == '\n') { p += 3; continue; }
+                    if (p[1] == '\n') {
+                        splice_add(sv, (size_t)(o - out));
+                        p += 2;
+                        continue;
+                    }
+                    if (p[1] == '\r' && p[2] == '\n') {
+                        splice_add(sv, (size_t)(o - out));
+                        p += 3;
+                        continue;
+                    }
                     p++;
                     continue;
                 }
@@ -527,11 +653,24 @@ static char *clean_source(const char *raw)
             continue;
         }
         if (c == '/' && !in_dq && !in_sq && p[1] == '/') {
+            /* A // comment ends at the first newline that is not the
+             * continuation of a spliced line. */
             p += 2;
-            const char *nl = strchr(p, '\n');
-            if (nl == NULL)
-                break;
-            p = nl;
+            while (*p != '\0') {
+                if (p[0] == '\\' && p[1] == '\n') {
+                    splice_add(sv, (size_t)(o - out));
+                    p += 2;
+                    continue;
+                }
+                if (p[0] == '\\' && p[1] == '\r' && p[2] == '\n') {
+                    splice_add(sv, (size_t)(o - out));
+                    p += 3;
+                    continue;
+                }
+                if (*p == '\n')
+                    break;
+                p++;
+            }
             continue;
         }
         if (c == '"' && !in_sq)
@@ -542,6 +681,31 @@ static char *clean_source(const char *raw)
     }
     *o = '\0';
     return out;
+}
+
+/* Number of removed newlines at output offsets in [lo, hi). */
+static int
+splice_count_range(const struct splicevec *sv, size_t lo, size_t hi)
+{
+    int a = 0, b = sv->n;
+
+    while (a < b) {
+        int m = a + (b - a) / 2;
+        if (sv->v[m] < lo)
+            a = m + 1;
+        else
+            b = m;
+    }
+    int start = a;
+    b = sv->n;
+    while (a < b) {
+        int m = a + (b - a) / 2;
+        if (sv->v[m] < hi)
+            a = m + 1;
+        else
+            b = m;
+    }
+    return a - start;
 }
 
 static inline int is_ident_start(char c)
@@ -795,6 +959,71 @@ static int detect_guard(const char *src, char *guard, size_t gsz,
     return 1;
 }
 
+/*
+ * Source-line tracking through macro expansion.  __LINE__ must report the
+ * physical line of the token that produced it: a token on a line after a
+ * splice, or inside a multi-line macro argument, is not on the line the
+ * logical line starts at.  `brk` lists the output offsets where a splice
+ * removed a newline, so scanning the text plus that list recovers the
+ * token's line.
+ */
+struct line_scan {
+    const char   *start;
+    const char   *pos;
+    int           line;
+    const size_t *brk;
+    int           nbrk;
+    int           bi;
+};
+
+static void
+line_scan_init(struct line_scan *ls, const char *start, int line,
+               const size_t *brk, int nbrk)
+{
+    ls->start = start;
+    ls->pos   = start;
+    ls->line  = line;
+    ls->brk   = brk;
+    ls->nbrk  = nbrk;
+    ls->bi    = 0;
+}
+
+static int
+line_scan_at(struct line_scan *ls, const char *at)
+{
+    if (at < ls->pos)
+        at = ls->pos;
+    while (ls->pos < at) {
+        size_t off = (size_t)(ls->pos - ls->start);
+        while (ls->bi < ls->nbrk && ls->brk[ls->bi] <= off) {
+            ls->line++;
+            ls->bi++;
+        }
+        if (*ls->pos == '\n')
+            ls->line++;
+        ls->pos++;
+    }
+    /* A splice exactly at the token's first character puts the token on
+     * the following physical line. */
+    {
+        size_t off = (size_t)(at - ls->start);
+        while (ls->bi < ls->nbrk && ls->brk[ls->bi] <= off) {
+            ls->line++;
+            ls->bi++;
+        }
+    }
+    return ls->line;
+}
+
+struct macro_arg {
+    char   *text;
+    int     line;      /* line of the argument's first character */
+    size_t *brk;       /* splice offsets relative to text */
+    int     nbrk;
+};
+
+static char *expand_text_at(const char *input, int base_line,
+                            const size_t *brk, int nbrk);
 static char *expand_text(const char *input);
 
 /*
@@ -961,18 +1190,18 @@ prescan_has_residual(const char *s, int start)
 }
 
 static char *
-expand_arg_for_subst(const char *arg)
+expand_arg_for_subst(const struct macro_arg *arg)
 {
     int start = prescan_nlog;
     prescan_depth++;
-    char *ex = expand_text(arg);
+    char *ex = expand_text_at(arg->text, arg->line, arg->brk, arg->nbrk);
     prescan_depth--;
     int residual = prescan_has_residual(ex, start);
     if (prescan_depth == 0)
         prescan_nlog = 0;
     if (residual) {
         free(ex);
-        return xstrdup_cpp(arg);
+        return xstrdup_cpp(arg->text);
     }
     return ex;
 }
@@ -984,7 +1213,8 @@ expand_arg_for_subst(const char *arg)
  * enclosing text.  Returns nonzero when the rest of *p was consumed. */
 static int join_depth;
 static int
-append_expansion(struct sbuf *sb, char *ex, const char *p, struct macro *origin)
+append_expansion(struct sbuf *sb, char *ex, const char *p, struct macro *origin,
+                 int is_top, int base_line)
 {
     const char *end = ex + strlen(ex);
     const char *t = end;
@@ -1016,13 +1246,28 @@ append_expansion(struct sbuf *sb, char *ex, const char *p, struct macro *origin)
                 memcpy(combined, t, idlen);
                 memcpy(combined + idlen, p, plen + 1U);
                 join_depth++;
-                char *ex2 = expand_text(combined);
+                char *ex2 = expand_text_at(combined, base_line, NULL, 0);
                 join_depth--;
                 free(combined);
                 sb_adds(sb, ex2);
                 free(ex2);
                 free(ex);
                 return 1;
+            }
+            /* The expansion ends in a function-like macro name and the
+             * rest of this line has no '('.  Its invocation may start on
+             * the next source line (e.g. "#define M F" followed by
+             * "M\n(1)"); ask process_file to join the next line. */
+            if (is_top) {
+                const char *q = p;
+                while (*q == ' ' || *q == '\t' || *q == '\n')
+                    q++;
+                if (*q == '\0') {
+                    cpp_unterminated = 1;
+                    sb_adds_boundary(sb, ex, p);
+                    free(ex);
+                    return 1;
+                }
             }
         }
     }
@@ -1079,7 +1324,7 @@ append_stringized(struct sbuf *out, const char *arg)
     sb_addc(out, '"');
 }
 
-static char *expand_macro_body(struct macro *m, char **args, int nargs)
+static char *expand_macro_body(struct macro *m, struct macro_arg *args, int nargs)
 {
     struct sbuf sb;
     char *cache[MAX_PARAMS];
@@ -1103,7 +1348,7 @@ static char *expand_macro_body(struct macro *m, char **args, int nargs)
                     if (strcmp(m->params[k], id) == 0) { matched = k; break; }
                 }
                 if (matched >= 0) {
-                    append_stringized(&sb, matched < nargs ? args[matched] : "");
+                    append_stringized(&sb, matched < nargs ? args[matched].text : "");
                     continue;
                 }
             }
@@ -1117,29 +1362,29 @@ static char *expand_macro_body(struct macro *m, char **args, int nargs)
             p += 2;
             while (*p == ' ' || *p == '\t') p++;
             /* GNU extension: ", ## __VA_ARGS__" (or named variadic) drops
-             * the comma when the variadic argument is empty. */
+             * the comma only when the variadic argument is omitted
+             * entirely.  An argument that is present but empty (or that
+             * expands to nothing) keeps the comma, matching GCC. */
             if (is_ident_start(*p)) {
                 const char *idp = p;
                 char nextid[128];
                 read_cpp_ident(&idp, nextid, sizeof(nextid));
                 int consumed = 0;
                 for (int k = 0; k < m->nparam; k++) {
-                    if (strcmp(m->params[k], nextid) == 0 && m->is_variadic && k == m->nparam - 1) {
-                        char *exsp = (k < nargs) ? expand_text(args[k]) : xstrdup_cpp("");
-                        const char *q = exsp;
-                        while (*q == ' ' || *q == '\t' || *q == '\n') q++;
-                        int empty = (*q == '\0');
-                        free(exsp);
-                        if (empty) {
-                            size_t l = sb.len;
-                            while (l > 0 && (sb.data[l-1] == ' ' || sb.data[l-1] == '\t')) l--;
-                            if (l > 0 && sb.data[l-1] == ',') {
-                                sb.len = l - 1;
-                                sb.data[sb.len] = '\0';
-                            }
-                            p = idp;
-                            consumed = 1;
+                    if (strcmp(m->params[k], nextid) == 0 && m->is_variadic &&
+                        k == m->nparam - 1 && nargs <= k) {
+                        size_t l = sb.len;
+                        while (l > 0 && (sb.data[l-1] == ' ' || sb.data[l-1] == '\t'))
+                            l--;
+                        if (l > 0 && sb.data[l-1] == ',') {
+                            l--;
+                            while (l > 0 && (sb.data[l-1] == ' ' || sb.data[l-1] == '\t'))
+                                l--;
+                            sb.len = l;
+                            sb.data[sb.len] = '\0';
                         }
+                        p = idp;
+                        consumed = 1;
                     }
                 }
                 if (!consumed)
@@ -1200,13 +1445,13 @@ static char *expand_macro_body(struct macro *m, char **args, int nargs)
                 const char *after = p;
                 while (*after == ' ' || *after == '\t') after++;
                 int next_is_paste = after[0] == '#' && after[1] == '#';
-                const char *sub = args[matched];
+                const char *sub = args[matched].text;
                 if (!next_is_paste && !pasted) {
                     /* Expand each macro argument once and reuse the
                      * result for every occurrence (so __COUNTER__ inside
                      * an argument yields one consistent token). */
                     if (cache[matched] == NULL)
-                        cache[matched] = expand_arg_for_subst(args[matched]);
+                        cache[matched] = expand_arg_for_subst(&args[matched]);
                     sub = cache[matched];
                 }
                 if (paste_next) {
@@ -1236,7 +1481,7 @@ static char *expand_macro_body(struct macro *m, char **args, int nargs)
     return sb.data;
 }
 
-static char *expand_text(const char *input)
+static char *expand_text_impl(const char *input, struct line_scan *ls)
 {
     int is_top = cpp_expand_top;
     cpp_expand_top = 0;
@@ -1310,7 +1555,7 @@ static char *expand_text(const char *input)
                     }
                     if (idlen == 8 && memcmp(id_start, "__LINE__", 8) == 0) {
                         char num[24];
-                        snprintf(num, sizeof(num), "%d", cpp_cur_line);
+                        snprintf(num, sizeof(num), "%d", line_scan_at(ls, id_start));
                         sb_adds(&sb, num);
                         continue;
                     }
@@ -1325,11 +1570,12 @@ static char *expand_text(const char *input)
                 continue;
             }
             if (!m->is_func) {
+                int tokline = line_scan_at(ls, id_start);
                 prescan_log_push(m);
                 m->expanding = 1;
-                char *ex = expand_text(m->body);
+                char *ex = expand_text_at(m->body, tokline, NULL, 0);
                 m->expanding = 0;
-                if (append_expansion(&sb, ex, p, m))
+                if (append_expansion(&sb, ex, p, m, is_top, tokline))
                     return sb.data;
                 free(ex);
                 continue;
@@ -1352,14 +1598,17 @@ static char *expand_text(const char *input)
                 sb_addn(&sb, id_start, idlen);
                 continue;
             }
+            int mline = line_scan_at(ls, id_start);
             q++;
-            char *args[MAX_PARAMS];
+            struct macro_arg args[MAX_PARAMS];
             int nargs = 0;
             while (*q == ' ' || *q == '\t' || *q == '\n') q++;
             if (*q != ')') {
                 while (*q != '\0') {
                     struct sbuf ab;
                     sb_init(&ab);
+                    const char *argstart = q;
+                    int argline = line_scan_at(ls, q);
                     int depth = 0, adq = 0, asq = 0;
                     while (*q != '\0') {
                         if (*q == '"' && !asq) adq = !adq;
@@ -1385,7 +1634,41 @@ static char *expand_text(const char *input)
                         fprintf(stderr, "cpp: too many macro arguments (max %d)\n", MAX_PARAMS);
                         exit(1);
                     }
-                    args[nargs++] = ab.data;
+                    args[nargs].text = ab.data;
+                    args[nargs].line = argline;
+                    args[nargs].brk  = NULL;
+                    args[nargs].nbrk = 0;
+                    {
+                        /* Splices inside the argument: keep their
+                         * positions relative to the argument text. */
+                        size_t lo = (size_t)(argstart - input);
+                        size_t hi = (size_t)(q - input);
+                        int nb = 0;
+                        for (int b = 0; b < ls->nbrk; b++) {
+                            if (ls->brk[b] >= hi)
+                                break;
+                            /* A break at the argument's first character
+                             * is already part of argline. */
+                            if (ls->brk[b] > lo)
+                                nb++;
+                        }
+                        if (nb > 0) {
+                            args[nargs].brk = (size_t *)malloc((size_t)nb * sizeof(size_t));
+                            if (args[nargs].brk == NULL) {
+                                fprintf(stderr, "cpp: out of memory\n");
+                                exit(1);
+                            }
+                            nb = 0;
+                            for (int b = 0; b < ls->nbrk; b++) {
+                                if (ls->brk[b] >= hi)
+                                    break;
+                                if (ls->brk[b] > lo)
+                                    args[nargs].brk[nb++] = ls->brk[b] - lo;
+                            }
+                            args[nargs].nbrk = nb;
+                        }
+                    }
+                    nargs++;
                     if (*q == ',') {
                         q++;
                         while (*q == ' ' || *q == '\t' || *q == '\n') q++;
@@ -1404,7 +1687,8 @@ static char *expand_text(const char *input)
                  * the next line and calls us again; see cpp_unterminated.
                  */
                 for (int k = 0; k < nargs; k++) {
-                    free(args[k]);
+                    free(args[k].text);
+                    free(args[k].brk);
                 }
                 cpp_unterminated = 1;
                 sb_addn(&sb, id_start, idlen);
@@ -1417,11 +1701,14 @@ static char *expand_text(const char *input)
             char *rep = expand_macro_body(m, args, nargs);
             prescan_log_push(m);
             m->expanding = 1;
-            char *ex  = expand_text(rep);
+            char *ex  = expand_text_at(rep, mline, NULL, 0);
             m->expanding = 0;
             free(rep);
-            for (int k = 0; k < nargs; k++) free(args[k]);
-            if (append_expansion(&sb, ex, p, m))
+            for (int k = 0; k < nargs; k++) {
+                free(args[k].text);
+                free(args[k].brk);
+            }
+            if (append_expansion(&sb, ex, p, m, is_top, mline))
                 return sb.data;
             free(ex);
             continue;
@@ -1440,58 +1727,272 @@ static char *expand_text(const char *input)
     return sb.data;
 }
 
+static char *expand_text_at(const char *input, int base_line,
+                            const size_t *brk, int nbrk)
+{
+    struct line_scan ls;
+
+    line_scan_init(&ls, input, base_line, brk, nbrk);
+    return expand_text_impl(input, &ls);
+}
+
+/* Expansion of text with no splice information: the base line applies to
+ * the whole text and embedded newlines advance it. */
+static char *expand_text(const char *input)
+{
+    return expand_text_at(input, cpp_cur_line, NULL, 0);
+}
+
 /* -------------------------------------------------------------------------
  * #if Constant Expression Evaluator
  * ------------------------------------------------------------------------- */
 
 static const char *if_p;
 
-static int64_t eval_cond(void);
+/*
+ * #if arithmetic uses intmax_t / uintmax_t (C89 6.8.1, C99 6.10.1).  A
+ * value therefore carries signedness, and the usual arithmetic
+ * conversions apply: "1U" makes the other operand unsigned, so -1 < 1U
+ * is false, not true.  Character constants follow the implementation's
+ * char signedness (opt_signed_char, cproc targets signed char).
+ */
+struct ival {
+    int64_t v;   /* two's-complement bits */
+    int     uns;
+};
+
+static struct ival iv_signed(int64_t v)
+{
+    struct ival r;
+    r.v = v;
+    r.uns = 0;
+    return r;
+}
+
+static struct ival iv_unsigned(uint64_t v)
+{
+    struct ival r;
+    r.v = (int64_t)v;
+    r.uns = 1;
+    return r;
+}
+
+static int
+hex_digit(int c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/* Decode the body of a character constant: standard, octal, hex and
+ * universal-character escapes, and multi-character constants. */
+static int64_t
+read_char_const(const char **pp, int wide, int uns)
+{
+    const char *p = *pp;
+    uint32_t vals[8];
+    int n = 0;
+
+    while (*p != '\0' && *p != '\'' && *p != '\n') {
+        uint32_t v;
+        if (*p == '\\') {
+            p++;
+            switch (*p) {
+            case 'a': v = 7; p++; break;
+            case 'b': v = 8; p++; break;
+            case 'e': v = 27; p++; break;
+            case 'f': v = 12; p++; break;
+            case 'n': v = 10; p++; break;
+            case 'r': v = 13; p++; break;
+            case 't': v = 9; p++; break;
+            case 'v': v = 11; p++; break;
+            case 'x': {
+                int h;
+                v = 0;
+                p++;
+                while ((h = hex_digit((unsigned char)*p)) >= 0) {
+                    v = (v << 4) | (uint32_t)h;
+                    p++;
+                }
+                break;
+            }
+            case 'u':
+            case 'U': {
+                int digits = (*p == 'u') ? 4 : 8;
+                int h;
+                v = 0;
+                p++;
+                for (int k = 0; k < digits && (h = hex_digit((unsigned char)*p)) >= 0; k++) {
+                    v = (v << 4) | (uint32_t)h;
+                    p++;
+                }
+                break;
+            }
+            case '0': case '1': case '2': case '3':
+            case '4': case '5': case '6': case '7': {
+                v = 0;
+                for (int k = 0; k < 3 && *p >= '0' && *p <= '7'; k++) {
+                    v = (v << 3) | (uint32_t)(*p - '0');
+                    p++;
+                }
+                break;
+            }
+            case '\0':
+                continue;
+            default:
+                v = (unsigned char)*p++;
+                break;
+            }
+        } else {
+            v = (unsigned char)*p++;
+        }
+        if (n < (int)(sizeof(vals) / sizeof(vals[0])))
+            vals[n++] = v;
+    }
+    if (*p == '\'')
+        p++;
+    *pp = p;
+    if (n == 0)
+        return 0;
+    if (n == 1) {
+        uint32_t v = vals[0];
+        if (!wide) {
+            v &= 0xffu;
+            if (opt_signed_char && (v & 0x80u))
+                return (int64_t)(int32_t)(v | 0xffffff00u);
+        }
+        return (int64_t)(int32_t)v;
+    }
+    /* Multi-character constant: GCC's 'ab' is (('a' << 8) | 'b'). */
+    uint32_t acc = 0;
+    for (int i = 0; i < n; i++)
+        acc = (acc << 8) | (vals[i] & 0xffu);
+    (void)uns;
+    return (int64_t)(int32_t)acc;
+}
+
+static struct ival eval_cond(void);
 
 static void skip_if_ws(void)
 {
-    while (*if_p == ' ' || *if_p == '\t') if_p++;
+    while (*if_p == ' ' || *if_p == '\t' || *if_p == '\n' || *if_p == '\r')
+        if_p++;
 }
 
-static int64_t eval_primary(void)
+static struct ival
+eval_number(void)
+{
+    int base = 10;
+    int uns = 0;
+    uint64_t v;
+
+    if (if_p[0] == '0' && (if_p[1] == 'x' || if_p[1] == 'X'))
+        base = 16;
+    else if (if_p[0] == '0' && (if_p[1] == 'b' || if_p[1] == 'B'))
+        base = 2;
+    else if (if_p[0] == '0' && if_p[1] >= '0' && if_p[1] <= '9')
+        base = 8;
+
+    if (base == 2) {
+        const char *p = if_p + 2;
+        v = 0;
+        while (*p == '0' || *p == '1') {
+            v = (v << 1) | (uint64_t)(*p - '0');
+            p++;
+        }
+        if_p = p;
+    } else {
+        char *end = NULL;
+        v = strtoull(if_p, &end, 0);
+        if (end == if_p)
+            v = 0;
+        else
+            if_p = end;
+    }
+    for (;;) {
+        if (*if_p == 'u' || *if_p == 'U') {
+            uns = 1;
+            if_p++;
+        } else if (*if_p == 'l' || *if_p == 'L') {
+            if_p++;
+        } else {
+            break;
+        }
+    }
+    /* A hexadecimal/octal constant that does not fit in intmax_t has
+     * an unsigned type; a too-large decimal is folded to unsigned too
+     * (GCC does the same with a warning). */
+    if (!uns && v > (uint64_t)INT64_MAX)
+        uns = 1;
+    return uns ? iv_unsigned(v) : iv_signed((int64_t)v);
+}
+
+static struct ival
+eval_primary(void)
 {
     skip_if_ws();
     if (*if_p == '(') {
         if_p++;
-        int64_t v = eval_cond();
+        struct ival v = eval_cond();
         skip_if_ws();
         if (*if_p == ')') if_p++;
         return v;
     }
-    if (isdigit((unsigned char)*if_p)) {
-        char *end = NULL;
-        int64_t v = (int64_t)strtoull(if_p, &end, 0);
-        if_p = end;
-        while (*if_p == 'u' || *if_p == 'U' || *if_p == 'l' || *if_p == 'L') if_p++;
-        return v;
-    }
+    if (isdigit((unsigned char)*if_p))
+        return eval_number();
     if (*if_p == '\'') {
         if_p++;
-        int64_t v = (uint8_t)*if_p++;
-        if (v == '\\' && *if_p != '\0') v = (uint8_t)*if_p++;
-        if (*if_p == '\'') if_p++;
-        return v;
+        return iv_signed(read_char_const(&if_p, 0, 0));
     }
     if (is_ident_start(*if_p)) {
         char id[128];
         read_cpp_ident(&if_p, id, sizeof(id));
-        return 0; /* undefined identifier evaluates to 0 in #if */
+        /* Prefixed character constants: L'x' (wchar_t, signed int),
+         * u'x' / U'x' (char16_t / char32_t, unsigned), u8'x'. */
+        if (*if_p == '\'') {
+            if (strcmp(id, "L") == 0) {
+                if_p++;
+                return iv_signed(read_char_const(&if_p, 1, 0));
+            }
+            if (strcmp(id, "u") == 0 || strcmp(id, "U") == 0) {
+                if_p++;
+                return iv_unsigned((uint64_t)read_char_const(&if_p, 1, 1));
+            }
+            if (strcmp(id, "u8") == 0) {
+                if_p++;
+                return iv_unsigned((uint64_t)read_char_const(&if_p, 1, 1));
+            }
+        }
+        return iv_signed(0); /* undefined identifier is 0 */
     }
-    return 0;
+    return iv_signed(0);
 }
 
-static int64_t eval_unary(void)
+static struct ival
+eval_unary(void)
 {
     skip_if_ws();
-    if (*if_p == '!') { if_p++; return !eval_unary(); }
-    if (*if_p == '~') { if_p++; return ~eval_unary(); }
-    if (*if_p == '-') { if_p++; return -eval_unary(); }
-    if (*if_p == '+') { if_p++; return eval_unary(); }
+    if (*if_p == '!') {
+        if_p++;
+        return iv_signed(!eval_unary().v);
+    }
+    if (*if_p == '~') {
+        if_p++;
+        struct ival a = eval_unary();
+        return a.uns ? iv_unsigned(~(uint64_t)a.v) : iv_signed(~a.v);
+    }
+    if (*if_p == '-') {
+        if_p++;
+        struct ival a = eval_unary();
+        uint64_t r = 0 - (uint64_t)a.v;
+        return a.uns ? iv_unsigned(r) : iv_signed((int64_t)r);
+    }
+    if (*if_p == '+') {
+        if_p++;
+        return eval_unary();
+    }
     return eval_primary();
 }
 
@@ -1517,167 +2018,271 @@ static int64_t cpp_s64_divmod(int64_t a, int64_t b, int64_t *rem_out)
     return neg_q ? -(int64_t)q : (int64_t)q;
 }
 
-static int64_t eval_mul(void)
+static struct ival
+eval_mul(void)
 {
-    int64_t v = eval_unary();
+    struct ival v = eval_unary();
     for (;;) {
         skip_if_ws();
-        if (*if_p == '*') { if_p++; v *= eval_unary(); }
-        else if (*if_p == '/') {
+        if (*if_p == '*') {
             if_p++;
-            int64_t d = eval_unary();
-            v = cpp_s64_divmod(v, d, NULL);
+            struct ival b = eval_unary();
+            v = (v.uns || b.uns)
+                ? iv_unsigned((uint64_t)v.v * (uint64_t)b.v)
+                : iv_signed((int64_t)((uint64_t)v.v * (uint64_t)b.v));
+        } else if (*if_p == '/') {
+            if_p++;
+            struct ival b = eval_unary();
+            if (v.uns || b.uns) {
+                uint64_t d = (uint64_t)b.v;
+                v = iv_unsigned(d == 0 ? 0 : (uint64_t)v.v / d);
+            } else {
+                v = iv_signed(cpp_s64_divmod(v.v, b.v, NULL));
+            }
         } else if (*if_p == '%') {
             if_p++;
-            int64_t d = eval_unary();
-            int64_t r = 0;
-            (void)cpp_s64_divmod(v, d, &r);
-            v = r;
-        } else break;
+            struct ival b = eval_unary();
+            if (v.uns || b.uns) {
+                uint64_t d = (uint64_t)b.v;
+                v = iv_unsigned(d == 0 ? 0 : (uint64_t)v.v % d);
+            } else {
+                int64_t r = 0;
+                (void)cpp_s64_divmod(v.v, b.v, &r);
+                v = iv_signed(r);
+            }
+        } else {
+            break;
+        }
     }
     return v;
 }
 
-static int64_t eval_add(void)
+static struct ival
+eval_add(void)
 {
-    int64_t v = eval_mul();
+    struct ival v = eval_mul();
     for (;;) {
         skip_if_ws();
-        if (*if_p == '+') { if_p++; v += eval_mul(); }
-        else if (*if_p == '-') { if_p++; v -= eval_mul(); }
-        else break;
+        if (*if_p == '+') {
+            if_p++;
+            struct ival b = eval_mul();
+            uint64_t r = (uint64_t)v.v + (uint64_t)b.v;
+            v = (v.uns || b.uns) ? iv_unsigned(r) : iv_signed((int64_t)r);
+        } else if (*if_p == '-') {
+            if_p++;
+            struct ival b = eval_mul();
+            uint64_t r = (uint64_t)v.v - (uint64_t)b.v;
+            v = (v.uns || b.uns) ? iv_unsigned(r) : iv_signed((int64_t)r);
+        } else {
+            break;
+        }
     }
     return v;
 }
 
-static int64_t eval_shift(void)
+static struct ival
+eval_shift(void)
 {
-    int64_t v = eval_add();
+    struct ival v = eval_add();
     for (;;) {
         skip_if_ws();
-        if (if_p[0] == '<' && if_p[1] == '<') { if_p += 2; v <<= eval_add(); }
-        else if (if_p[0] == '>' && if_p[1] == '>') { if_p += 2; v >>= eval_add(); }
-        else break;
+        if (if_p[0] == '<' && if_p[1] == '<') {
+            if_p += 2;
+            struct ival b = eval_add();
+            uint64_t n = (uint64_t)b.v;
+            uint64_t r = n >= 64 ? 0 : ((uint64_t)v.v << n);
+            v = v.uns ? iv_unsigned(r) : iv_signed((int64_t)r);
+        } else if (if_p[0] == '>' && if_p[1] == '>') {
+            if_p += 2;
+            struct ival b = eval_add();
+            uint64_t n = (uint64_t)b.v;
+            uint64_t r;
+            if (v.uns)
+                r = n >= 64 ? 0 : ((uint64_t)v.v >> n);
+            else
+                r = n >= 64 ? ((v.v < 0) ? ~(uint64_t)0 : 0)
+                            : (uint64_t)(v.v >> n);
+            v = v.uns ? iv_unsigned(r) : iv_signed((int64_t)r);
+        } else {
+            break;
+        }
     }
     return v;
 }
 
-static int64_t eval_rel(void)
+static struct ival
+eval_rel(void)
 {
-    int64_t v = eval_shift();
+    struct ival v = eval_shift();
     for (;;) {
         skip_if_ws();
-        if (if_p[0] == '<' && if_p[1] == '=') { if_p += 2; v = (v <= eval_shift()); }
-        else if (if_p[0] == '>' && if_p[1] == '=') { if_p += 2; v = (v >= eval_shift()); }
-        else if (*if_p == '<') { if_p++; v = (v < eval_shift()); }
-        else if (*if_p == '>') { if_p++; v = (v > eval_shift()); }
+        int op = 0;
+        if (if_p[0] == '<' && if_p[1] == '=') { op = 1; if_p += 2; }
+        else if (if_p[0] == '>' && if_p[1] == '=') { op = 2; if_p += 2; }
+        else if (*if_p == '<') { op = 3; if_p++; }
+        else if (*if_p == '>') { op = 4; if_p++; }
         else break;
+        struct ival b = eval_shift();
+        int c;
+        if (v.uns || b.uns) {
+            uint64_t a1 = (uint64_t)v.v, b1 = (uint64_t)b.v;
+            c = op == 1 ? a1 <= b1 : op == 2 ? a1 >= b1 :
+                op == 3 ? a1 < b1 : a1 > b1;
+        } else {
+            c = op == 1 ? v.v <= b.v : op == 2 ? v.v >= b.v :
+                op == 3 ? v.v < b.v : v.v > b.v;
+        }
+        v = iv_signed(c);
     }
     return v;
 }
 
-static int64_t eval_eq(void)
+static struct ival
+eval_eq(void)
 {
-    int64_t v = eval_rel();
+    struct ival v = eval_rel();
     for (;;) {
         skip_if_ws();
-        if (if_p[0] == '=' && if_p[1] == '=') { if_p += 2; v = (v == eval_rel()); }
-        else if (if_p[0] == '!' && if_p[1] == '=') { if_p += 2; v = (v != eval_rel()); }
+        int op = 0;
+        if (if_p[0] == '=' && if_p[1] == '=') { op = 1; if_p += 2; }
+        else if (if_p[0] == '!' && if_p[1] == '=') { op = 2; if_p += 2; }
         else break;
+        struct ival b = eval_rel();
+        int eq;
+        if (v.uns || b.uns)
+            eq = ((uint64_t)v.v == (uint64_t)b.v);
+        else
+            eq = (v.v == b.v);
+        v = iv_signed(op == 1 ? eq : !eq);
     }
     return v;
 }
 
-static int64_t eval_band(void)
+static struct ival
+eval_band(void)
 {
-    int64_t v = eval_eq();
+    struct ival v = eval_eq();
     for (;;) {
         skip_if_ws();
-        if (if_p[0] == '&' && if_p[1] != '&') { if_p++; v &= eval_eq(); }
-        else break;
+        if (if_p[0] == '&' && if_p[1] != '&') {
+            if_p++;
+            struct ival b = eval_eq();
+            uint64_t r = (uint64_t)v.v & (uint64_t)b.v;
+            v = (v.uns || b.uns) ? iv_unsigned(r) : iv_signed((int64_t)r);
+        } else {
+            break;
+        }
     }
     return v;
 }
 
-static int64_t eval_bxor(void)
+static struct ival
+eval_bxor(void)
 {
-    int64_t v = eval_band();
+    struct ival v = eval_band();
     for (;;) {
         skip_if_ws();
-        if (*if_p == '^') { if_p++; v ^= eval_band(); }
-        else break;
+        if (*if_p == '^') {
+            if_p++;
+            struct ival b = eval_band();
+            uint64_t r = (uint64_t)v.v ^ (uint64_t)b.v;
+            v = (v.uns || b.uns) ? iv_unsigned(r) : iv_signed((int64_t)r);
+        } else {
+            break;
+        }
     }
     return v;
 }
 
-static int64_t eval_bor(void)
+static struct ival
+eval_bor(void)
 {
-    int64_t v = eval_bxor();
+    struct ival v = eval_bxor();
     for (;;) {
         skip_if_ws();
-        if (if_p[0] == '|' && if_p[1] != '|') { if_p++; v |= eval_bxor(); }
-        else break;
+        if (if_p[0] == '|' && if_p[1] != '|') {
+            if_p++;
+            struct ival b = eval_bxor();
+            uint64_t r = (uint64_t)v.v | (uint64_t)b.v;
+            v = (v.uns || b.uns) ? iv_unsigned(r) : iv_signed((int64_t)r);
+        } else {
+            break;
+        }
     }
     return v;
 }
 
-static int64_t eval_land(void)
+static struct ival
+eval_land(void)
 {
-    int64_t v = eval_bor();
+    struct ival v = eval_bor();
     for (;;) {
         skip_if_ws();
         if (if_p[0] == '&' && if_p[1] == '&') {
             if_p += 2;
-            int64_t r = eval_bor();
-            v = (v && r);
-        } else break;
+            struct ival r = eval_bor();
+            v = iv_signed(v.v != 0 && r.v != 0);
+        } else {
+            break;
+        }
     }
     return v;
 }
 
-static int64_t eval_lor(void)
+static struct ival
+eval_lor(void)
 {
-    int64_t v = eval_land();
+    struct ival v = eval_land();
     for (;;) {
         skip_if_ws();
         if (if_p[0] == '|' && if_p[1] == '|') {
             if_p += 2;
-            int64_t r = eval_land();
-            v = (v || r);
-        } else break;
+            struct ival r = eval_land();
+            v = iv_signed(v.v != 0 || r.v != 0);
+        } else {
+            break;
+        }
     }
     return v;
 }
 
-static int64_t eval_cond(void)
+static struct ival
+eval_cond(void)
 {
-    int64_t c = eval_lor();
+    struct ival c = eval_lor();
     skip_if_ws();
     if (*if_p == '?') {
         if_p++;
-        int64_t t = eval_cond();
+        struct ival t = eval_cond();
         skip_if_ws();
         if (*if_p == ':') if_p++;
-        int64_t f = eval_cond();
-        return c ? t : f;
+        struct ival f = eval_cond();
+        if (t.uns || f.uns)
+            return iv_unsigned(c.v ? (uint64_t)t.v : (uint64_t)f.v);
+        return iv_signed(c.v ? t.v : f.v);
     }
     return c;
 }
 
 
-static int cpp_has_include(const char *fn)
+static int cpp_has_include(const char *fn, int quoted)
 {
     char buf[1024];
-    if (access(fn, R_OK) == 0) return 1;
-    if (g_opts != NULL) {
-        for (int i = 0; i < g_opts->ninc_dirs; i++) {
-            if (snprintf(buf, sizeof(buf), "%s/%s", g_opts->inc_dirs[i], fn) >= (int)sizeof(buf)) continue;
-            if (access(buf, R_OK) == 0) return 1;
-        }
+
+    if (fn[0] == '/')
+        return access(fn, R_OK) == 0;
+    if (quoted && cpp_cur_dir != NULL && *cpp_cur_dir != '\0') {
+        if (snprintf(buf, sizeof(buf), "%s/%s", cpp_cur_dir, fn) < (int)sizeof(buf) &&
+            access(buf, R_OK) == 0)
+            return 1;
     }
-    if ((g_opts == NULL || !g_opts->nostdinc) &&
-        snprintf(buf, sizeof(buf), "%s/%s", cpp_sysinc(), fn) < (int)sizeof(buf) &&
-        access(buf, R_OK) == 0) return 1;
+    int start = quoted ? 0 : chain_angle_start();
+    for (int i = start; i < ninclude_chain; i++) {
+        if (snprintf(buf, sizeof(buf), "%s/%s", include_chain[i].dir, fn) >= (int)sizeof(buf))
+            continue;
+        if (access(buf, R_OK) == 0)
+            return 1;
+    }
     return 0;
 }
 
@@ -1686,15 +2291,20 @@ static int eval_if_expr(const char *expr)
     /* Pre-expand defined(...) before macro expansion */
     struct sbuf pre;
     sb_init(&pre);
+    const char *base = expr;
     const char *p = expr;
     while (*p != '\0') {
-        if (strncmp(p, "__has_include", 13) == 0 && !is_ident_cont(p[13])) {
+        int left_ok = (p == base) || !is_ident_cont(p[-1]);
+
+        if (left_ok && strncmp(p, "__has_include", 13) == 0 &&
+            !is_ident_cont(p[13])) {
             const char *q = p + 13;
             while (*q == ' ' || *q == '\t') q++;
             int found = 0;
             if (*q == '(') {
                 q++;
                 while (*q == ' ' || *q == '\t') q++;
+                int quoted = (*q == '"');
                 char endc = (*q == '<') ? '>' : '"';
                 if (*q == '<' || *q == '"') {
                     q++;
@@ -1705,7 +2315,7 @@ static int eval_if_expr(const char *expr)
                         fn2[fl++] = *q++;
                     }
                     fn2[fl] = '\0';
-                    found = cpp_has_include(fn2);
+                    found = cpp_has_include(fn2, quoted);
                 }
                 while (*q != '\0' && *q != ')') q++;
                 if (*q == ')') q++;
@@ -1714,7 +2324,8 @@ static int eval_if_expr(const char *expr)
             p = q;
             continue;
         }
-        if (strncmp(p, "defined", 7) == 0 && !is_ident_cont(p[7])) {
+        if (left_ok && strncmp(p, "defined", 7) == 0 &&
+            !is_ident_cont(p[7])) {
             p += 7;
             while (*p == ' ' || *p == '\t') p++;
             int paren = 0;
@@ -1732,9 +2343,9 @@ static int eval_if_expr(const char *expr)
     char *ex = expand_text(pre.data);
     free(pre.data);
     if_p = ex;
-    int64_t res = eval_cond();
+    struct ival res = eval_cond();
     free(ex);
-    return res != 0;
+    return res.v != 0;
 }
 
 /* -------------------------------------------------------------------------
@@ -1953,7 +2564,7 @@ static char *macros_dump_text(void)
 }
 
 static void process_file(const char *path, int depth, struct sbuf *out,
-                         int is_system)
+                         int is_system, int chain_idx)
 {
     if (getenv("CPP_DEBUG"))
         fprintf(stderr, "cpp: [%d] %s\n", depth, path);
@@ -1979,17 +2590,27 @@ static void process_file(const char *path, int depth, struct sbuf *out,
         fprintf(stderr, "cpp: cannot open '%s': %s\n", path, strerror(errno));
         exit(1);
     }
-    char *src = clean_source(raw);
+    struct splicevec sv;
+    sv.v = NULL;
+    sv.n = 0;
+    sv.cap = 0;
+    char *src = clean_source(raw, &sv);
     free(raw);
     {
         char gbuf[128];
         const char *pre, *suf;
         size_t prelen, suflen, glines = 0;
-        if (detect_guard(src, gbuf, sizeof(gbuf), &pre, &prelen, &suf, &suflen, &glines))
+        if (detect_guard(src, gbuf, sizeof(gbuf), &pre, &prelen, &suf, &suflen, &glines)) {
+            /* Physical lines, so a skipped guarded file still emits as
+             * many newlines as its text occupies. */
+            glines += (size_t)splice_count_range(&sv, prelen,
+                                                 (size_t)(suf - src));
             guard_cache_add(path, gbuf, pre, prelen, suf, suflen, glines);
+        }
     }
 
     const char *saved_file = cpp_cur_file;
+    const char *saved_dir = cpp_cur_dir;
     int saved_line = cpp_cur_line;
     cpp_cur_file = path;
     cpp_cur_line = 1;
@@ -2005,16 +2626,51 @@ static void process_file(const char *path, int depth, struct sbuf *out,
     } else {
         dir = xstrdup_cpp(".");
     }
+    cpp_cur_dir = dir;
 
     int if_active[MAX_IF_DEPTH];
     int if_taken[MAX_IF_DEPTH];
     int if_depth = 0;
     char *pending = NULL;
+    int pending_base = 1;
+    int pending_nl = 0;
+    size_t *pending_brk = NULL;
+    int pending_nbrk = 0;
+    /* Physical lines consumed by directives that interrupted a
+     * multi-line macro invocation; added to the token line map when the
+     * invocation resumes. */
+    int pending_skip = 0;
+    /* #line / linemarkers: reported line = physical line + line_delta. */
+    int line_delta = 0;
+    char *line_file = NULL;
+    int phys_line = 1;      /* physical line number of this logical line */
+    size_t src_off = 0;     /* offset of p in src */
+    size_t sv_next = 0;     /* next splice offset to consider */
 
     char *p = src;
     while (*p != '\0') {
         char *nl = strchr(p, '\n');
-        if (nl != NULL) *nl++ = '\0';
+        size_t line_off = src_off;
+        size_t line_end_off;
+        if (nl != NULL) {
+            line_end_off = (size_t)(nl - src);
+            *nl++ = '\0';
+        } else {
+            line_end_off = line_off + strlen(p);
+        }
+        /* Splices inside this logical line (they were removed from the
+         * cleaned text but still consume physical line numbers). */
+        size_t *line_brk = NULL;
+        int line_nbrk = 0;
+        while (sv_next < (size_t)sv.n && sv.v[sv_next] < line_end_off) {
+            size_t *nb = (size_t *)realloc(line_brk,
+                            (size_t)(line_nbrk + 1) * sizeof(size_t));
+            if (nb == NULL) { fprintf(stderr, "cpp: out of memory\n"); exit(1); }
+            line_brk = nb;
+            line_brk[line_nbrk++] = sv.v[sv_next++] - line_off;
+        }
+        int reported = phys_line + line_delta;
+        cpp_cur_line = reported;
 
         char *s = p;
         while (*s == ' ' || *s == '\t') s++;
@@ -2025,10 +2681,52 @@ static void process_file(const char *path, int depth, struct sbuf *out,
             s++;
             while (*s == ' ' || *s == '\t') s++;
             char dir_kw[32];
-            { const char *cs_ = s; read_cpp_ident(&cs_, dir_kw, sizeof(dir_kw)); s = (char *)cs_; }
+            int linemarker = isdigit((unsigned char)*s);
+            if (linemarker) {
+                /* "# 42 "file"" has no directive keyword. */
+                dir_kw[0] = '\0';
+            } else {
+                const char *cs_ = s;
+                read_cpp_ident(&cs_, dir_kw, sizeof(dir_kw));
+                s = (char *)cs_;
+            }
             while (*s == ' ' || *s == '\t') s++;
 
-            if (strcmp(dir_kw, "ifdef") == 0 || strcmp(dir_kw, "ifndef") == 0) {
+            /* #line N ["file"] and the "# N "file" flags" linemarker
+             * form both set the reported line (and file) for the next
+             * source line.  They apply even inside a skipped group. */
+            if (strcmp(dir_kw, "line") == 0 || linemarker) {
+                char *endp = NULL;
+                long num = strtol(s, &endp, 10);
+                if (endp != s) {
+                    const char *q = endp;
+                    while (*q == ' ' || *q == '\t') q++;
+                    const char *fname = NULL;
+                    size_t fnamelen = 0;
+                    if (*q == '"') {
+                        q++;
+                        fname = q;
+                        while (*q != '\0' && *q != '"') q++;
+                        fnamelen = (size_t)(q - fname);
+                        if (*q == '"') q++;
+                    }
+                    int next_phys = phys_line + 1 + line_nbrk;
+                    if (num > 0)
+                        line_delta = (int)num - next_phys;
+                    if (fname != NULL && fnamelen > 0) {
+                        free(line_file);
+                        line_file = (char *)malloc(fnamelen + 1U);
+                        if (line_file == NULL) {
+                            fprintf(stderr, "cpp: out of memory\n");
+                            exit(1);
+                        }
+                        memcpy(line_file, fname, fnamelen);
+                        line_file[fnamelen] = '\0';
+                        cpp_cur_file = line_file;
+                    }
+                    s = (char *)q;
+                }
+            } else if (strcmp(dir_kw, "ifdef") == 0 || strcmp(dir_kw, "ifndef") == 0) {
                 char id[128];
                 { const char *cs_ = s; read_cpp_ident(&cs_, id, sizeof(id)); s = (char *)cs_; }
                 int cond = (find_macro(id) != NULL);
@@ -2132,54 +2830,47 @@ static void process_file(const char *path, int depth, struct sbuf *out,
                     if (endp != NULL) *endp = '\0';
                     char resolved[1024];
                     int res_system = 0;
+                    int quoted = (endc == '"');
                     if (strlen(dir) + strlen(fn) + 2U >= sizeof(resolved)) { fprintf(stderr, "cpp: include path too long\n"); exit(1); }
                     int found = 0;
-                    int next_start = 0;
+                    int found_idx = -1;
+                    int start;
                     if (is_next) {
-                        /* #include_next continues after the directory
-                         * that supplied the current file.  Match against
-                         * the include search list (ignoring trailing '/')
-                         * so GCC's limits.h -> syslimits.h -> include_next
-                         * reaches the system limits.h instead of itself. */
-                        size_t dlen = strlen(dir);
-                        while (dlen > 1 && dir[dlen - 1] == '/') dlen--;
-                        if (g_opts != NULL) {
-                            for (int i = 0; i < g_opts->ninc_dirs; i++) {
-                                const char *id = g_opts->inc_dirs[i];
-                                size_t ilen = strlen(id);
-                                while (ilen > 1 && id[ilen - 1] == '/') ilen--;
-                                if (ilen == dlen && strncmp(id, dir, dlen) == 0) {
-                                    next_start = i + 1;
-                                    break;
-                                }
-                            }
-                        }
+                        /* Continue after the chain entry that supplied
+                         * the current file.  A file reached through the
+                         * quoted "current directory" makes the search
+                         * restart at the top, as GCC does. */
+                        start = (chain_idx >= 0) ? chain_idx + 1 : 0;
+                    } else {
+                        start = quoted ? 0 : chain_angle_start();
                     }
-                    if (endc == '"' && !is_next) {
-                        snprintf(resolved, sizeof(resolved), "%s/%s", dir, fn);
+                    if (!quoted && start < chain_angle_start())
+                        start = chain_angle_start();
+                    if (fn[0] == '/' && !is_next) {
+                        snprintf(resolved, sizeof(resolved), "%s", fn);
                         if (access(resolved, R_OK) == 0) {
                             found = 1;
                             res_system = is_system;
                         }
                     }
-                    if (!found && g_opts != NULL) {
-                        for (int i = next_start; i < g_opts->ninc_dirs; i++) {
-                            snprintf(resolved, sizeof(resolved), "%s/%s",
-                                     g_opts->inc_dirs[i], fn);
-                            if (access(resolved, R_OK) == 0) {
-                                found = 1;
-                                res_system = g_opts->inc_system != NULL ?
-                                             g_opts->inc_system[i] : 0;
-                                break;
-                            }
-                        }
-                    }
-                    if (!found && !is_next && (g_opts == NULL || !g_opts->nostdinc)) {
-                        snprintf(resolved, sizeof(resolved), "%s/%s",
-                                 cpp_sysinc(), fn);
+                    if (quoted && !is_next) {
+                        snprintf(resolved, sizeof(resolved), "%s/%s", dir, fn);
                         if (access(resolved, R_OK) == 0) {
                             found = 1;
-                            res_system = 1;
+                            res_system = is_system;
+                            found_idx = chain_index_of_dir(dir);
+                        }
+                    }
+                    if (!found) {
+                        for (int i = start; i < ninclude_chain; i++) {
+                            snprintf(resolved, sizeof(resolved), "%s/%s",
+                                     include_chain[i].dir, fn);
+                            if (access(resolved, R_OK) == 0) {
+                                found = 1;
+                                res_system = include_chain[i].system;
+                                found_idx = i;
+                                break;
+                            }
                         }
                     }
                     if (!found) {
@@ -2192,7 +2883,8 @@ static void process_file(const char *path, int depth, struct sbuf *out,
                             exit(1);
                         }
                     } else {
-                        process_file(resolved, depth + 1, out, res_system);
+                        process_file(resolved, depth + 1, out, res_system,
+                                     found_idx);
                     }
                 }
                 if (inc_s != s) free(inc_s);
@@ -2207,6 +2899,12 @@ static void process_file(const char *path, int depth, struct sbuf *out,
                  * codegen in the Zehnix dialect today). */
             }
             sb_addc(out, '\n');
+            /* Keep the output line count equal to the physical input, even
+             * when splices joined several physical lines into this one. */
+            for (int k = 0; k < line_nbrk; k++)
+                sb_addc(out, '\n');
+            if (pending != NULL)
+                pending_skip += 1 + line_nbrk;
         } else if (active) {
             /*
              * A function-like macro invocation may span source lines.
@@ -2215,6 +2913,7 @@ static void process_file(const char *path, int depth, struct sbuf *out,
              * the kernel inside struct_group(...) invocations) are still
              * processed in order.
              */
+            int this_nl = 1 + line_nbrk;
             if (pending != NULL) {
                 size_t lt = strlen(pending), ln = strlen(p);
                 char *both = (char *)malloc(lt + ln + 2U);
@@ -2223,45 +2922,103 @@ static void process_file(const char *path, int depth, struct sbuf *out,
                     exit(1);
                 }
                 memcpy(both, pending, lt);
-                both[lt] = '\n';
+                /* Join with a space, not a newline: the tokens of a
+                 * multi-line invocation must end up on one output line.
+                 * The removed newline is recorded like a splice so
+                 * __LINE__ still reports physical lines. */
+                both[lt] = ' ';
                 memcpy(both + lt + 1U, p, ln + 1U);
                 free(pending);
                 pending = both;
+                {
+                    int add = line_nbrk + 1 + pending_skip;
+                    size_t *nb = (size_t *)realloc(pending_brk,
+                        (size_t)(pending_nbrk + add) * sizeof(size_t));
+                    if (nb == NULL) {
+                        fprintf(stderr, "cpp: out of memory\n");
+                        exit(1);
+                    }
+                    pending_brk = nb;
+                    pending_brk[pending_nbrk++] = lt;
+                    for (int k = 0; k < pending_skip; k++)
+                        pending_brk[pending_nbrk++] = lt;
+                    pending_skip = 0;
+                    for (int k = 0; k < line_nbrk; k++)
+                        pending_brk[pending_nbrk++] = lt + 1U + line_brk[k];
+                }
+                pending_nl += this_nl;
             }
             cpp_unterminated = 0;
             cpp_expand_top = 1;
-            char *ex = expand_text(pending != NULL ? pending : p);
+            char *ex = expand_text_at(pending != NULL ? pending : p,
+                                      pending != NULL ? pending_base : reported,
+                                      pending != NULL ? pending_brk : line_brk,
+                                      pending != NULL ? pending_nbrk : line_nbrk);
             cpp_expand_top = 0;
             if (!cpp_unterminated) {
                 strip_pragmas(ex);
                 sb_adds(out, ex);
-                sb_addc(out, '\n');
+                for (int k = 0; k < (pending != NULL ? pending_nl : this_nl); k++)
+                    sb_addc(out, '\n');
                 free(ex);
                 free(pending);
                 pending = NULL;
+                free(pending_brk);
+                pending_brk = NULL;
+                pending_nbrk = 0;
+                pending_nl = 0;
             } else {
                 free(ex);
-                if (pending == NULL)
+                if (pending == NULL) {
                     pending = xstrdup_cpp(p);
+                    pending_base = reported;
+                    pending_nl = this_nl;
+                    if (line_nbrk > 0) {
+                        pending_brk = (size_t *)malloc((size_t)line_nbrk *
+                                                      sizeof(size_t));
+                        if (pending_brk == NULL) {
+                            fprintf(stderr, "cpp: out of memory\n");
+                            exit(1);
+                        }
+                        for (int k = 0; k < line_nbrk; k++)
+                            pending_brk[k] = line_brk[k];
+                        pending_nbrk = line_nbrk;
+                    }
+                }
                 if (strlen(pending) > (1U << 20)) {
                     sb_adds(out, pending);
-                    sb_addc(out, '\n');
+                    for (int k = 0; k < pending_nl; k++)
+                        sb_addc(out, '\n');
                     free(pending);
                     pending = NULL;
+                    free(pending_brk);
+                    pending_brk = NULL;
+                    pending_nbrk = 0;
+                    pending_nl = 0;
                 }
             }
         } else {
-            sb_addc(out, '\n');
+            for (int k = 0; k < 1 + line_nbrk; k++)
+                sb_addc(out, '\n');
+            /* A skipped line inside a multi-line invocation still
+             * advances __LINE__ for the tokens that follow. */
+            if (pending != NULL)
+                pending_skip += 1 + line_nbrk;
         }
 
+        free(line_brk);
         if (nl == NULL) break;
         p = nl;
-        cpp_cur_line += 1;
+        src_off = line_end_off + 1;
+        phys_line += 1 + line_nbrk;
     }
     if (pending != NULL) {
         cpp_unterminated = 0;
-        cpp_expand_top = 1;
-        char *ex = expand_text(pending);
+        /* No more source lines: never ask for a join, so a macro name at
+         * end of file is emitted as the macro expansion, not re-joined. */
+        cpp_expand_top = 0;
+        char *ex = expand_text_at(pending, pending_base, pending_brk,
+                                  pending_nbrk);
         cpp_expand_top = 0;
         if (!cpp_unterminated) {
             strip_pragmas(ex);
@@ -2269,13 +3026,22 @@ static void process_file(const char *path, int depth, struct sbuf *out,
         } else {
             sb_adds(out, pending);
         }
-        sb_addc(out, '\n');
+        for (int k = 0; k < pending_nl; k++)
+            sb_addc(out, '\n');
         free(ex);
         free(pending);
+        free(pending_brk);
+        pending_brk = NULL;
+        pending_nbrk = 0;
+        pending_nl = 0;
     }
+    free(pending_brk);
 
     cpp_cur_file = saved_file;
+    cpp_cur_dir = saved_dir;
     cpp_cur_line = saved_line;
+    free(line_file);
+    free(sv.v);
     free(dir);
     free(src);
 }
@@ -2324,32 +3090,59 @@ char *cpp_preprocess(const char *path, const struct cpp_opts *opts)
     }
 
     if (opts != NULL) {
-        for (int i = 0; i < opts->ndefs; i++) {
-            const char *d = opts->defs[i];
-            const char *eq = strchr(d, '=');
-            if (eq != NULL) {
-                char nm[128];
-                size_t nl = (size_t)(eq - d);
-                if (nl >= sizeof(nm)) { fprintf(stderr, "cpp: -D macro name too long\n"); exit(1); }
-                memcpy(nm, d, nl);
-                nm[nl] = '\0';
-                define_macro(nm, 0, 0, 0, no_params, eq + 1);
-            } else {
-                define_macro(d, 0, 0, 0, no_params, "1");
+        if (opts->ndef_order > 0) {
+            /* -D and -U in command-line order: "dNAME[=value]"/"uNAME". */
+            for (int i = 0; i < opts->ndef_order; i++) {
+                const char *e = opts->def_order[i];
+                if (e == NULL || e[0] == '\0')
+                    continue;
+                if (e[0] == 'u') {
+                    undef_macro(e + 1);
+                    continue;
+                }
+                const char *d = e + 1;
+                const char *eq = strchr(d, '=');
+                if (eq != NULL) {
+                    char nm[128];
+                    size_t nl = (size_t)(eq - d);
+                    if (nl >= sizeof(nm)) { fprintf(stderr, "cpp: -D macro name too long\n"); exit(1); }
+                    memcpy(nm, d, nl);
+                    nm[nl] = '\0';
+                    define_macro(nm, 0, 0, 0, no_params, eq + 1);
+                } else {
+                    define_macro(d, 0, 0, 0, no_params, "1");
+                }
+            }
+        } else {
+            for (int i = 0; i < opts->ndefs; i++) {
+                const char *d = opts->defs[i];
+                const char *eq = strchr(d, '=');
+                if (eq != NULL) {
+                    char nm[128];
+                    size_t nl = (size_t)(eq - d);
+                    if (nl >= sizeof(nm)) { fprintf(stderr, "cpp: -D macro name too long\n"); exit(1); }
+                    memcpy(nm, d, nl);
+                    nm[nl] = '\0';
+                    define_macro(nm, 0, 0, 0, no_params, eq + 1);
+                } else {
+                    define_macro(d, 0, 0, 0, no_params, "1");
+                }
+            }
+            for (int i = 0; i < opts->nundefs; i++) {
+                undef_macro(opts->undefs[i]);
             }
         }
-        for (int i = 0; i < opts->nundefs; i++) {
-            undef_macro(opts->undefs[i]);
-        }
     }
+
+    build_include_chain(opts);
 
     struct sbuf out;
     sb_init(&out);
     if (opts != NULL) {
         for (int i = 0; i < opts->npreincludes; i++)
-            process_file(opts->preincludes[i], 0, &out, 0);
+            process_file(opts->preincludes[i], 0, &out, 0, -1);
     }
-    process_file(path, 0, &out, 0);
+    process_file(path, 0, &out, 0, -1);
     if (opts != NULL && opts->dep_enabled) {
         int rc = dep_emit(path);
         dep_free();

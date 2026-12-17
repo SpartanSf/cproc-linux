@@ -641,6 +641,9 @@ cat > "$TMP/hosttool.c" <<'EOF'
 int main(void)
 {
 	assert(CHAR_BIT == 8);
+	/* cproc targets signed char; the preprocessor must not define
+	 * __CHAR_UNSIGNED__ (limits.h would then report CHAR_MIN 0). */
+	assert(CHAR_MIN == -128);
 	assert(sizeof(int_least16_t) == 2);
 	if (strcmp(__PRETTY_FUNCTION__, "main") != 0)
 		return 2;
@@ -691,6 +694,28 @@ if "$CPP" -E -I "$TMP/inc1" -I "$TMP/inc2" "$TMP/incnext.c" \
 else
 	note_fail "include_next did not continue to next directory"
 	cat "$TMP/incnext.i" >&2 || true
+fi
+
+# --- Standalone cpp conformance (wave-3 fixes), compared with GCC -------
+if [ -f "$ROOT/tests/cpp/run.sh" ]; then
+	rc=0
+	CPP="$CPP" GCC="$GCC" CPROC="$CPROC" \
+		sh "$ROOT/tests/cpp/run.sh" \
+		>"$TMP/cpp-conf.log" 2>"$TMP/cpp-conf.err" || rc=$?
+	while IFS= read -r line; do
+		case $line in
+		PASS\ cpp:\ *) note_pass "${line#PASS cpp: }" ;;
+		FAIL\ cpp:\ *) note_fail "${line#FAIL cpp: }" ;;
+		esac
+	done <"$TMP/cpp-conf.log"
+	if [ "$rc" -ne 0 ]; then
+		if ! grep -q '^FAIL cpp:' "$TMP/cpp-conf.log"; then
+			note_fail "cpp conformance run"
+		fi
+		cat "$TMP/cpp-conf.err" >&2 || true
+	fi
+else
+	note_fail "tests/cpp/run.sh missing"
 fi
 
 echo "self-test: $pass passed, $fail failed"
