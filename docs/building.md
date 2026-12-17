@@ -5,7 +5,7 @@ the self-test suite, a separate Linux kernel tree with the GCC-free path,
 the cproc-built musl and BusyBox userland, the bootable initramfs, and the
 QEMU boot tests.
 
-The host machine in 0.3.5 is expected to be an x86_64 Linux system. Host
+The host machine in 0.3.6 is expected to be an x86_64 Linux system. Host
 tooling writes only into `build/` and the generated `tools/cc-cproc`
 binary; these are ignored by Git.
 
@@ -50,7 +50,7 @@ Optional for QBE's non-native test targets:
 
 - cross compilers and `qemu-aarch64` / `qemu-riscv64` for arm64/rv64 test
   runs. Those targets are not validated for the Cproc-Linux kernel path
-  in 0.3.5.
+  in 0.3.6.
 
 ## Build the host toolchain
 
@@ -95,7 +95,7 @@ each tool (`used`, `fallback`, or `disabled`) and falls back to the portable
 build if the PGO training corpus is missing or a stage fails. PGO produces
 host-specific binaries (`-march=native`), so it is optional and not
 required for reproducing the tests. The PGO corpus is not shipped or
-validated, and the published 0.3.5 figures use the portable non-PGO build.
+validated, and the published 0.3.6 figures use the portable non-PGO build.
 
 The script also checks that `cpp`, `cproc`, `cproc-qbe`, `qbe`, and
 `tools/cc-cproc` report the version in `VERSION`; a stale hard-coded string
@@ -140,7 +140,7 @@ Kbuild/Kconfig version checks work.
 ./tests/self-test.sh
 ```
 
-Expected result on the 0.3.5 baseline: `self-test: 160 passed, 0 failed`.
+Expected result on the 0.3.6 baseline: `self-test: 205 passed, 0 failed`.
 The suite needs the host `gcc` (or `CC=<compiler>`) for linking test
 binaries and for the explicit fallback-path checks; `CPROC`, `CPP`, and
 `DRIVER` can override the tested binaries. See [testing.md](testing.md)

@@ -1,10 +1,10 @@
 # Status
 
-**Release:** Cproc-Linux 0.3.5 (`VERSION`)
-**Compiler identity:** `cproc-linux 0.3.5 (x86_64-linux-gnu) [cproc + QBE]`
+**Release:** Cproc-Linux 0.3.6 (`VERSION`)
+**Compiler identity:** `cproc-linux 0.3.6 (x86_64-linux-gnu) [cproc + QBE]`
 **Supported host/target:** x86_64 Linux host building x86_64 Linux systems
 
-0.3.5 extends the 0.2.0 kernel-only toolchain into a complete GCC-free
+0.3.6 extends the 0.2.0 kernel-only toolchain into a complete GCC-free
 Linux system: Linux 7.4-rc7 and 6.12.122 kernels, a static musl libc, and
 a static BusyBox, all compiled with cproc/QBE, booting to a BusyBox shell
 in QEMU.
@@ -12,17 +12,17 @@ in QEMU.
 ## Verification status
 
 All results below were reproduced on 2026-12-17 against the committed
-0.3.5 tree with prebuilt artifacts under `build/` (ignored by Git).
+0.3.6 tree with prebuilt artifacts under `build/` (ignored by Git).
 
 | Check | Command | Result |
 |---|---|---|
-| Self-test suite | `./tests/self-test.sh` | **160 passed, 0 failed** |
-| Upstream cproc golden suite | `(cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)` | **206/206 tests passed** |
-| QBE test suite (native amd64) | `(cd toolchain/qbe && ln -sf ../../build/bin/qbe qbe && ./tools/test.sh all)` | **All is fine!** (85 `.ssa` cases) |
+| Self-test suite | `./tests/self-test.sh` | **205 passed, 0 failed** |
+| Upstream cproc golden suite | `(cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)` | **213/213 tests passed** |
+| QBE test suite (native amd64) | `(cd toolchain/qbe && ln -sf ../../build/bin/qbe qbe && ./tools/test.sh all)` | **All is fine!** (93 `.ssa` cases) |
 | Linux 7.4-rc7 GCC-free build + boot | `./tools/verify-kernel-7.4.sh` | **683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK`** |
 | Linux 6.12.122 GCC-free build + boot | `./tools/verify-kernel.sh` | **681 cproc ok (630 target + 51 host-tool), 0 gcc fallback, `CPROC_BOOT: RESULT OK`** |
 | cproc-built static musl | `./tools/build-musl.sh` + `./tools/verify-musl.sh` | **PASS**: libc.a/crt, 218 headers; 7/7 `tests/musl` tests |
-| cproc-built BusyBox | `./tools/build-busybox.sh` | **PASS**: 61 applets, 433,088-byte static ELF |
+| cproc-built BusyBox | `./tools/build-busybox.sh` | **PASS**: 61 applets, 433,112-byte static ELF |
 | Full cproc system boot | `./tools/verify-system.sh` | **PASS**: Linux 7.4-rc7 + cproc musl + cproc BusyBox, `CPROC_SYSTEM: RESULT OK` |
 | Full system on 6.12.122 | `./tools/verify-system.sh build/src/linux-6.12.122/arch/x86/boot/bzImage` | **PASS**: `CPROC_SYSTEM: RESULT OK` |
 
@@ -42,17 +42,17 @@ verified against pinned SHA-256 values before extraction.
 | cproc wrapper invocations | 715 C + 49 `.S` inputs (45 Kbuild `AS`) | — |
 | gcc fallback / forbidden calls | 0 / 0 | 0 / 0 |
 | Kernel compatibility patch | **none (0 files)** | **none (0 files)** |
-| `bzImage` | 1,541,120 bytes | 1,303,552 bytes |
-| `vmlinux` | 10,938,912 bytes | 12,682,912 bytes |
+| `bzImage` | 1,549,312 bytes | 1,311,744 bytes |
+| `vmlinux` | 10,991,656 bytes | 12,712,352 bytes |
 | Build wall time (16 cores) | ~40–80 s (load dependent) | ~30–45 s (load dependent) |
-| `objtool` warnings | 1,572 | — |
+| `objtool` warnings | 1,753 | — |
 | modpost warnings | 13 | — |
 
-System image: BusyBox 433,088 bytes, initramfs 454,144 bytes, 61 applets.
+System image: BusyBox 433,112 bytes, initramfs 454,144 bytes, 61 applets.
 musl: `libc.a` ~2.6 MB, 1,280 objects, 218 headers, plus `crt1.o`,
 `crti.o`, `crtn.o` and empty compatibility archives.
 
-## Supported scope in 0.3.5
+## Supported scope in 0.3.6
 
 - **Host:** x86_64 Linux, using a host C compiler only to bootstrap the
   host toolchain, replacement binutils, `cc-cproc`, and build-system host
@@ -95,7 +95,7 @@ musl: `libc.a` ~2.6 MB, 1,280 objects, 218 headers, plus `crt1.o`,
   multiple expansions, `__func__` resolves to the caller name, and taking
   the address of such a function leaves no out-of-line body. None of the
   verified kernel paths rely on those cases.
-- **Non-fatal `objtool`/modpost warnings.** 7.4-rc7 builds with 1,572
+- **Non-fatal `objtool`/modpost warnings.** 7.4-rc7 builds with 1,753
   `objtool` warnings (unreachable instruction, sibling-call/stack-frame,
   UACCESS-related, etc.), 13 modpost section-mismatch warnings, and 0
   compiler warnings. The kernel links and boots; warning-clean codegen is
@@ -129,7 +129,7 @@ musl: `libc.a` ~2.6 MB, 1,280 objects, 218 headers, plus `crt1.o`,
   `tools/build-binutils.sh` compiles the replacement binutils;
   `tools/mk-initramfs.sh` and BusyBox's Kconfig use host tools. The
   *system C code* is GCC-free, but the toolchain itself is
-  host-bootstrapped in 0.3.5.
+  host-bootstrapped in 0.3.6.
 - **Kbuild/GCC/binutils identity is a compatibility shim.** `cc-cproc`
   reports `-dumpversion` `5.1.0` and GCC-style macros to Kbuild; the
   replacement binutils report GNU Binutils 2.44 version strings; the
@@ -151,7 +151,7 @@ musl: `libc.a` ~2.6 MB, 1,280 objects, 218 headers, plus `crt1.o`,
 
 ## Not claimed
 
-Cproc-Linux 0.3.5 is not claimed to be a complete GCC replacement, a
+Cproc-Linux 0.3.6 is not claimed to be a complete GCC replacement, a
 drop-in replacement for GNU binutils outside the documented kernel subset,
 a validated SMP/module kernel toolchain, a validated non-x86_64 toolchain,
 a general-purpose hosted C environment, or a self-hosting build from source

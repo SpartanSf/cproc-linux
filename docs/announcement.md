@@ -1,9 +1,9 @@
 # I built a Linux system without GCC or Clang
 
-*Draft announcement for the 0.3.5 release. Numbers are from the committed
+*Draft announcement for the 0.3.6 release. Numbers are from the committed
 verification scripts on a 16-core x86_64 host, December 2026.*
 
-Cproc-Linux 0.3.5 boots a complete Linux system from **unmodified kernel
+Cproc-Linux 0.3.6 boots a complete Linux system from **unmodified kernel
 sources** whose kernel, C library, shell, and core utilities were all
 compiled by a small C compiler built on
 [cproc](https://git.sr.ht/~mcf/cproc) and [QBE](https://c9x.me/compile/) —
@@ -14,7 +14,7 @@ The system is deliberately small:
 
 - **Kernel:** Linux 7.4-rc7 (the current mainline rc) or 6.12.122 LTS.
 - **Libc:** static musl 1.2.5, 1,280 objects, built by cproc/QBE.
-- **Userland:** static BusyBox 1.37.0, 61 applets, 433,088 bytes.
+- **Userland:** static BusyBox 1.37.0, 61 applets, 433,112 bytes.
 - **Boot image:** a 454,144-byte initramfs.
 - **Result:** QEMU boots to a BusyBox `ash` shell; the automated check
   prints `CPROC_SYSTEM: RESULT OK`.
@@ -53,15 +53,15 @@ Linux 7.4-rc7:
 - 715 cproc C compilations and 49 `.S` wrapper inputs (45 Kbuild `AS`);
 - 0 GCC fallbacks, 0 forbidden compiler invocations;
 - 0 kernel source patches;
-- `bzImage` 1,541,120 bytes; `vmlinux` 10,938,912 bytes;
+- `bzImage` 1,549,312 bytes; `vmlinux` 10,991,656 bytes;
 - build time roughly 40–80 seconds on 16 cores (host-load dependent);
-- 1,572 non-fatal `objtool` warnings and 13 modpost warnings.
+- 1,753 non-fatal `objtool` warnings and 13 modpost warnings.
 
 Linux 6.12.122 LTS:
 
 - 681 cproc-compiled files (630 target C + 51 host-tool C);
 - 0 GCC fallbacks, 0 kernel source patches;
-- `bzImage` 1,303,552 bytes; build time roughly 30–45 seconds.
+- `bzImage` 1,311,744 bytes; build time roughly 30–45 seconds.
 
 The kernel and userland builds run with failing fake `gcc`/`cc`/`g++`/
 `clang` wrappers in `PATH`, `CPROC_GCC=/bin/false`, and per-file compile
@@ -70,7 +70,7 @@ logs.
 
 ## No kernel patches
 
-Linux 6.12.122 and 7.4-rc7 build **unpatched** with the 0.3.5 toolchain.
+Linux 6.12.122 and 7.4-rc7 build **unpatched** with the 0.3.6 toolchain.
 Everything that once needed a kernel workaround is now handled by the
 compiler:
 
@@ -101,7 +101,7 @@ in musl mode, `_Complex` is unsupported, and aggregate `va_arg` is limited.
 
 Static userland links use host GNU `ld`, TLS-using user objects currently
 need host `as`, and SMP, kernel modules, and non-x86_64 targets are not
-validated. The test suites are at 112 self-tests, 206 cproc golden cases,
+validated. The test suites are at 205 self-tests, 213 cproc golden cases,
 and 7 musl userland tests.
 
 ## Why bother?

@@ -77,6 +77,96 @@ project version remains 0.3.5.
   initialized values; 8-byte only in musl mode), the exact initramfs size,
   `45` Kbuild `AS` + `49` wrapper `.S` counts, and refreshed next steps.
 
+## 0.3.6 — 2026-12-17
+
+Final adversarial review and hardening pass. Four independent review agents
+audited the fork against upstream cproc/QBE; a second wave reproduced every
+finding; a third wave fixed the confirmed bugs in isolated worktrees and
+re-verified the merged result. Linux 6.12.122 and 7.4-rc7 still build
+unpatched and boot with the GCC-free system.
+
+### cproc frontend
+
+- `__int128` no longer carries `PROPINT`; integer contexts explicitly accept
+  `PROPINT|PROPINT128`, and unsupported 128-bit switch/array/asm cases get
+  clear diagnostics.
+- Fixed `copyexpr()` copying the sibling `next` link (multi-argument inline
+  substitution, double side effects and false rejections).
+- Fixed the inline-body miscompile: `needsinline` bodies whose asm was
+  skipped are no longer classified/constant-folded, which had turned every
+  `__static_cpu_has()` test true and halted early boot with `#UD`.
+- Recursive `needsinline` expansion is diagnosed instead of crashing;
+  out-of-line references get a deferred error rather than an undefined
+  symbol; unused inline bodies stay silent.
+- Constant 128-bit multiply, 128→`_Bool`, asm-immediate casts, asm-output
+  invalidation, const-local propagation, `_Pragma` capture, weak+hidden
+  directives, `noproto` promotions, unnamed inline arguments, asm diagnostic
+  locations, and const pointer-to-symbol immediates fixed.
+- cproc driver now consumes separate `-MF`/`-MT`/`-MQ` arguments correctly.
+
+### QBE backend
+
+- `presimpl` invalidates its constant map on every store/clobber (including
+  blit, VLA salloc, cproc asm memory ops), tracks store width/sign, and
+  avoids stale/aliased forwarding; base redefinition and address escape are
+  handled.
+- Inliner no longer binds `Oparc` by-value aggregate parameters to the
+  caller's object (write-through bug); such callees are not inlined.
+- GVN `jnz` folding truncates to the low 32 bits, matching QBE semantics.
+- `paramunused` only treats unescaped alloc-derived slots as dead, and
+  `deadarg` respects exported/interposable callees while preserving kernel
+  cmodel elision.
+
+### cpp
+
+- Correct `#if` character escapes, multi-character constants, and
+  signed/unsigned arithmetic (fixes musl `limits.h` `CHAR_MIN`).
+- Signed-char default (`__CHAR_UNSIGNED__` only with `-funsigned-char`).
+- `#line`/linemarkers and physical/logical line tracking, including
+  multiline macro arguments and `__LINE__`/`__FILE__`.
+- Nested `#include_next`, `defined`/`__has_include` boundaries and search
+  rules, GNU `, ## __VA_ARGS__` comma elision, cross-line macro invocation,
+  effective `-nostdinc`, ordered `-D/-U`, `-iquote`/`-isystem`/`-idirafter`
+  phases, `//` line continuation, and dependency target naming.
+
+### binutils
+
+- `lzcnt` no longer encodes as `tzcnt`; VEX immediate shifts with memory
+  sources use EVEX; segment overrides are emitted by all memory encoders;
+  AVX2 variable shifts added; `rdpid` REX.B and width corrected.
+- Operand-width validation for `movd/movq/vmovd/vmovq/rorx`, `.if` binary
+  literals, `jecxz` prefix/range, 64-bit immediate ranges, 3-operand
+  `sha256rnds2`, tzcnt/lzcnt/popcnt validation, and missing
+  `--dump-section`.
+- `nm --size-sort`, `objcopy --prefix-symbols` (symtab only, no `.dynstr`
+  corruption), objcopy bounds/overflow hardening, and real glob matching
+  with `!` negation for `--remove-section`.
+
+### Integration, downloads, tests
+
+- Both kernel verifiers require per-file compile records with zero errors
+  and zero fallbacks; forbidden-compiler and fallback gates enforced.
+- musl and BusyBox downloads use official URLs with pinned SHA-256 values,
+  mirror fallback, and `build/src` temp files; musl has a 7-test runner.
+- BusyBox builds with Linux UAPI headers after `-nostdinc` became effective;
+  ash redirection checks added.
+- Reproducible initramfs, `QEMU_CPU` support, static-libc preflight,
+  `TMPDIR`/version handling in `cc-cproc`, PGO status reporting, license
+  status documentation, and refreshed release documentation.
+
+### Final verification
+
+- Self-tests: **205 passed, 0 failed**.
+- cproc golden: **213/213**; QBE suite: all fine (93 `.ssa` cases).
+- Linux 6.12.122: 681 cproc compiles (630 + 51), 0 fallback, unpatched,
+  `bzImage` 1,311,744 bytes, boot OK.
+- Linux 7.4-rc7: 683 `CC` + 18 `HOSTCC`, 715/715 recorded cproc compiles,
+  0 fallback, unpatched, `bzImage` 1,549,312 bytes, boot OK; 1,753 objtool
+  + 13 modpost + 0 compiler warnings.
+- musl 7/7 userland tests, BusyBox 61 applets (433,112 bytes), reproducible
+  454,144-byte initramfs, full system boot on both kernels, and Skylake/
+  Cascadelake QEMU CPU models: `CPROC_SYSTEM: RESULT OK`.
+
 ## 0.3.5 — 2026-12-17
 
 Zero kernel patches: Linux 6.12.122 and Linux 7.4-rc7 build from

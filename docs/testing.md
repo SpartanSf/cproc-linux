@@ -1,15 +1,15 @@
 # Testing
 
-This page describes the 0.3.5 test suites, how to reproduce them, and the
+This page describes the 0.3.6 test suites, how to reproduce them, and the
 current verification results.
 
 ## Summary
 
 | Check | Command | Result |
 |---|---|---|
-| Self-tests | `./tests/self-test.sh` | 160 passed, 0 failed |
-| Upstream cproc golden suite | `(cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)` | 206/206 passed |
-| QBE suite (amd64) | `(cd toolchain/qbe && ln -sf ../../build/bin/qbe qbe && ./tools/test.sh all)` | All is fine (85 `.ssa` cases) |
+| Self-tests | `./tests/self-test.sh` | 205 passed, 0 failed |
+| Upstream cproc golden suite | `(cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)` | 213/213 passed |
+| QBE suite (amd64) | `(cd toolchain/qbe && ln -sf ../../build/bin/qbe qbe && ./tools/test.sh all)` | All is fine (93 `.ssa` cases) |
 | Linux 7.4-rc7 GCC-free build + boot | `./tools/verify-kernel-7.4.sh` | 683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
 | Linux 6.12.122 GCC-free build + boot | `./tools/verify-kernel.sh` | 681 cproc ok (630 + 51), 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
 | cproc-built musl | `./tools/build-musl.sh` and `./tools/verify-musl.sh` | libc.a/crt, 218 headers, 7/7 userland tests pass |
@@ -70,10 +70,10 @@ Prerequisites: the host C compiler above plus `make`, `touch`, `od`,
 shell utilities. Host `as` is optional: the SIMD-encoding cross-check is
 skipped with no failure when no host assembler is installed.
 
-On the 0.3.5 baseline the script prints:
+On the 0.3.6 baseline the script prints:
 
 ```text
-self-test: 160 passed, 0 failed
+self-test: 205 passed, 0 failed
 ```
 
 The 160 assertions cover:
@@ -128,7 +128,7 @@ The 160 assertions cover:
 ## Upstream cproc golden suite
 
 The upstream cproc tests are preserved in `toolchain/cproc/test/` and
-`toolchain/cproc/test/constraint/` (197 + 9 = 206 cases, with `.qbe`,
+`toolchain/cproc/test/constraint/` (204 + 9 = 213 cases, with `.qbe`,
 `.pp`, or `.err` golden outputs). Run them against the built `cproc-qbe`
 without building cproc inside the source tree:
 
@@ -136,7 +136,7 @@ without building cproc inside the source tree:
 (cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)
 ```
 
-On the 0.3.5 baseline this ends with `206/206 tests passed`. Tests without
+On the 0.3.6 baseline this ends with `213/213 tests passed`. Tests without
 a `+arch` suffix run as `x86_64-sysv`; a `+arch` suffix selects another
 cproc target name.
 
@@ -150,10 +150,10 @@ host with the built `build/bin/qbe`:
 (cd toolchain/qbe && ln -sf ../../build/bin/qbe qbe && ./tools/test.sh all; rm -f qbe)
 ```
 
-The harness iterates the non-underscore `test/*.ssa` files (85 on the
-0.3.5 baseline) and ends with `All is fine!`. `TARGET=arm64` and
+The harness iterates the non-underscore `test/*.ssa` files (93 on the
+0.3.6 baseline) and ends with `All is fine!`. `TARGET=arm64` and
 `TARGET=rv64` require cross compilers and qemu-user; they are not
-validated as part of the Cproc-Linux system path in 0.3.5. QBE has no
+validated as part of the Cproc-Linux system path in 0.3.6. QBE has no
 i386 runner in `tools/test.sh`.
 
 ## GCC-free kernel validation
@@ -222,7 +222,7 @@ The manual procedure with a separate tree and the 6.12.122 config:
    (630 target + 51 host-tool), 0 gcc fallback, 0 cproc errors. The
    7.4-rc7 verifier reports 683 `CC` + 18 `HOSTCC`, 715 cproc C
    invocations, 49 `.S` wrapper invocations (45 `AS` lines in the Kbuild
-   log), 0 fallbacks, 1,572 `objtool` warnings, 13 modpost warnings, and
+   log), 0 fallbacks, 1,753 `objtool` warnings, 13 modpost warnings, and
    0 compiler warnings. Both kernel compatibility patch files are empty
    (0 files); `tests/asm_kernel_simd.sh` checks SHA-256/BLAKE2s assembly
    digests, and `tools/patches/kernel-hunks-audit.md` classifies every
@@ -258,7 +258,7 @@ What the current results cover:
   `__thread` isolation). The TLS test is compiled with host `as` because
   the replacement assembler lacks TLS relocations, and is reported as
   `SKIP` when host `as` is unavailable.
-- **BusyBox:** 61 applets in a 433,088-byte static ELF. Ash tests cover
+- **BusyBox:** 61 applets in a 433,112-byte static ELF. Ash tests cover
   functions, loops, arithmetic, pipes, command substitution, `case`,
   `>`, `>>`, `<` and `2>` redirection, and `test`; BusyBox builds from
   unmodified sources. Applets exercised include mkdir, cat, cp, mv,
@@ -281,13 +281,13 @@ command line; `/init` then execs `/bin/sh`.
 
 ```sh
 ./tools/cc-cproc --version
-# cproc-linux 0.3.5 (x86_64-linux-gnu) [cproc + QBE]
+# cproc-linux 0.3.6 (x86_64-linux-gnu) [cproc + QBE]
 ./tools/cc-cproc -dumpmachine     # x86_64-linux-gnu
 ./tools/cc-cproc -dumpversion     # 5.1.0
-./build/bin/cpp --version         # cpp (Cproc-Linux) 0.3.5
-./build/bin/cproc --version       # cproc (Cproc-Linux) 0.3.5
-./build/bin/cproc-qbe --version   # cproc-qbe (Cproc-Linux) 0.3.5
-./build/bin/qbe --version         # qbe (Cproc-Linux) 0.3.5
+./build/bin/cpp --version         # cpp (Cproc-Linux) 0.3.6
+./build/bin/cproc --version       # cproc (Cproc-Linux) 0.3.6
+./build/bin/cproc-qbe --version   # cproc-qbe (Cproc-Linux) 0.3.6
+./build/bin/qbe --version         # qbe (Cproc-Linux) 0.3.6
 for t in as ld ar nm objcopy readelf; do
     ./build/binutils/bin/$t --version | head -n 1
 done

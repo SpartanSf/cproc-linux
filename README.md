@@ -13,8 +13,8 @@ code. No kernel source patches are needed for the verified kernels. The
 compiler and replacement binutils themselves are built with a host C
 compiler for bootstrap.
 
-- **Version:** `0.3.5` (`VERSION`)
-- **Compiler identity:** `cproc-linux 0.3.5 (x86_64-linux-gnu) [cproc + QBE]`
+- **Version:** `0.3.6` (`VERSION`)
+- **Compiler identity:** `cproc-linux 0.3.6 (x86_64-linux-gnu) [cproc + QBE]`
 - **Supported host/target:** x86_64 Linux host building x86_64 Linux systems
 - **Status and limitations:** [docs/status.md](docs/status.md)
 
@@ -25,7 +25,7 @@ utilities were all produced by cproc/QBE:
 
 ```text
 Linux version 7.4.0-rc7 (devuan@devuan)
-  (cproc-linux 0.3.5 (x86_64-linux-gnu) [cproc + QBE], GNU ld 2.44)
+  (cproc-linux 0.3.6 (x86_64-linux-gnu) [cproc + QBE], GNU ld 2.44)
 CPROC_SYSTEM: busybox BusyBox v1.37.0 multi-call binary.
 CPROC_SYSTEM: proc_version Linux version 7.4.0-rc7 ...
 CPROC_SYSTEM: applets ok
@@ -38,7 +38,7 @@ CPROC_SYSTEM: RESULT OK
   host-tool), **0 gcc fallback**, boot verified.
 - **Userland:** static musl 1.2.5 (`libc.a`, 1280 objects, 218 headers) with
   a 7-test `tests/musl` suite, and BusyBox 1.37.0 (61 applets,
-  433,088-byte / 423 KiB static ELF), both compiled by cproc/QBE.
+  433,112-byte / 423 KiB static ELF), both compiled by cproc/QBE.
 - **Boot image:** 454,144-byte (443.5 KiB) initramfs; BusyBox `ash` shell
   and applets run against the cproc-built musl on the cproc-built kernel.
 
@@ -101,13 +101,13 @@ variables, PGO, and replacement-binutils usage.
 
 | Check | Result |
 |---|---|
-| `tests/self-test.sh` | 112 passed, 0 failed |
-| cproc upstream golden `runtests` | 206/206 passed |
-| QBE `tools/test.sh all` (amd64) | All is fine (85 `.ssa` cases) |
+| `tests/self-test.sh` | 205 passed, 0 failed |
+| cproc upstream golden `runtests` | 213/213 passed |
+| QBE `tools/test.sh all` (amd64) | All is fine (93 `.ssa` cases) |
 | GCC-free Linux 7.4-rc7 build + boot | 683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
 | GCC-free Linux 6.12.122 build + boot | 681 cproc ok (630 + 51), 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
 | cproc-built musl | static `libc.a` + crt; `tests/musl` 7/7 (args/env, malloc, stdio, qsort, file I/O, stat, errno, setjmp, fork/exec, pthread, TLS) |
-| cproc-built BusyBox | 61 applets, 433,088-byte static ELF, ash/applet smoke tests pass |
+| cproc-built BusyBox | 61 applets, 433,112-byte static ELF, ash/applet smoke tests pass |
 | Full cproc system boot | Linux 7.4-rc7 + cproc musl + cproc BusyBox: `CPROC_SYSTEM: RESULT OK` |
 
 All kernel builds use failing fake `gcc`/`cc`/`g++`/`clang` wrappers,
@@ -125,7 +125,7 @@ zero fallbacks and zero forbidden compiler invocations.
   assembly. The frontend inlining mechanism has documented boundaries
   (e.g. scalar returns up to 8 bytes, no shared static locals across
   expansions) in `toolchain/cproc/doc/inline.md`.
-- **7.4-rc7 produces 1,572 non-fatal `objtool` warnings** (unreachable
+- **7.4-rc7 produces 1,753 non-fatal `objtool` warnings** (unreachable
   instructions, sibling-call/stack-frame and UACCESS patterns) plus 13
   modpost section-mismatch warnings and 0 compiler warnings. The kernel
   links and boots; the warnings are not yet clean.
@@ -154,10 +154,10 @@ explicit non-claims.
 
 ```text
 README.md                 Project overview, quick start, headline results
-VERSION                   Canonical project version (0.3.5)
+VERSION                   Canonical project version (0.3.6)
 LICENSE                   Licensing overview for the combined project
 THIRD_PARTY_NOTICES.md    Upstream cproc/QBE licenses and Zehnix lineage
-CHANGELOG.md              0.3.5 release notes
+CHANGELOG.md              0.3.6 release notes
 assets/                   SVG brand mark and wordmark
 docs/                     Architecture, building, testing, status, branding, attribution
 toolchain/
@@ -167,7 +167,7 @@ toolchain/
   binutils/               x86_64/ELF as, ld, ar, nm, objcopy, readelf replacements
   inc/                    Minimal freestanding headers for the Zehnix guest path
 tools/                    Build/driver/kernel/userland/system scripts and patches
-tests/                    Compiler/driver self-tests (112 assertions)
+tests/                    Compiler/driver self-tests (205 assertions)
 tests/musl/               musl userland test programs (verify-musl.sh)
 configs/                  Canonical kernel configs (6.12.122 baseline)
 ```
@@ -199,7 +199,7 @@ kernel outputs, musl/BusyBox, initramfs, boot logs) and the generated
   kernel/userland verification procedure.
 - [docs/status.md](docs/status.md) — supported scope, verification status,
   and known caveats.
-- [docs/announcement.md](docs/announcement.md) — 0.3.5 release announcement
+- [docs/announcement.md](docs/announcement.md) — 0.3.6 release announcement
   and project narrative.
 - [docs/branding.md](docs/branding.md) — name, tagline, palette,
   typography, mark usage, and upstream/Zehnix lineage.
