@@ -497,10 +497,16 @@ directive(void)
 		if (kind == TERROR)
 			exit(1);
 		break;
-	case TPRAGMA:
+	case TPRAGMA: {
+		/* A pragma is not part of an inline body: do not capture its
+		 * tokens into a recorded body/replay stream. */
+		bool rec = pp_record_pause();
+
 		while (tok.kind != TNEWLINE && tok.kind != TEOF)
 			next();
+		pp_record_resume(rec);
 		break;
+	}
 	default:
 		error(&tok.loc, "invalid preprocessor directive #%s", tokenstr(tok.kind));
 	}
@@ -709,6 +715,7 @@ again:
 	 */
 	if (tok.kind >= TIDENT && strcmp(tokenstr(tok.kind), "_Pragma") == 0) {
 		struct location loc = tok.loc;
+		bool rec = pp_record_pause();
 
 		next();
 		if (tok.kind != TLPAREN)
@@ -719,6 +726,7 @@ again:
 		next();
 		if (tok.kind != TRPAREN)
 			error(&loc, "_Pragma operator requires ')'");
+		pp_record_resume(rec);
 		goto again;
 	}
 

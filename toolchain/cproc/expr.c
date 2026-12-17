@@ -304,12 +304,19 @@ exprconvert(struct expr *e, struct type *t)
 static bool
 nullpointer(struct expr *e)
 {
+	/* A cast of a constant is an integer constant expression, so fold it
+	 * before deciding; (int)0 and (__int128)0 are null pointer constants. */
+	if (e->kind == EXPRCAST)
+		e = eval(e);
 	if (e->kind != EXPRCONST)
 		return false;
 	if (e->type->kind == TYPENULLPTR)
 		return true;
-	if (!(e->type->prop & PROPINT) && (e->type->kind != TYPEPOINTER || e->type->base != &typevoid))
+	if (!(e->type->prop & PROPINT) && e->type->kind != TYPEINT128 &&
+	    (e->type->kind != TYPEPOINTER || e->type->base != &typevoid))
 		return false;
+	if (e->type->kind == TYPEINT128)
+		return (e->u.constant.u | e->consthi) == 0;
 	return e->u.constant.u == 0;
 }
 
@@ -491,7 +498,7 @@ mkbinaryexpr(struct location *loc, enum tokenkind op, struct expr *l, struct exp
 		}
 		if (r->type->kind == TYPEPOINTER)
 			e = l, l = r, r = e, rp = lp;
-		if (l->type->kind != TYPEPOINTER || !(rp & PROPINT))
+		if (l->type->kind != TYPEPOINTER || !(rp & (PROPINT|PROPINT128)))
 			error(loc, "invalid operands to '+' operator");
 		t = l->type;
 		if (t->base->incomplete && t->base->kind != TYPEVOID && t->base->kind != TYPEFUNC)
@@ -505,11 +512,11 @@ mkbinaryexpr(struct location *loc, enum tokenkind op, struct expr *l, struct exp
 			t = commonreal(&l, &r);
 			break;
 		}
-		if (l->type->kind != TYPEPOINTER || !(rp & PROPINT) && r->type->kind != TYPEPOINTER)
+		if (l->type->kind != TYPEPOINTER || !(rp & (PROPINT|PROPINT128)) && r->type->kind != TYPEPOINTER)
 			error(loc, "invalid operands to '-' operator");
 		if (l->type->base->incomplete && l->type->base->kind != TYPEVOID && l->type->base->kind != TYPEFUNC)
 			error(loc, "pointer operand to '-' must be to complete object type");
-		if (rp & PROPINT) {
+		if (rp & (PROPINT|PROPINT128)) {
 			t = l->type;
 			r = mkbinaryexpr(loc, TMUL, exprconvert(r, &typeulong),
 				(t->base->kind == TYPEVOID || t->base->kind == TYPEFUNC) ? mkconstexpr(&typeulong, 1) : mksizeofexpr(t->base));
@@ -540,8 +547,13 @@ mkbinaryexpr(struct location *loc, enum tokenkind op, struct expr *l, struct exp
 		break;
 	case TSHL:
 	case TSHR:
-		if (!(lp & PROPINT) && !(lp & PROPINT128) || !(rp & PROPINT))
+		if (!(lp & (PROPINT|PROPINT128)) || !(rp & (PROPINT|PROPINT128)))
 			error(loc, "operands to '%s' operator must be integer", tokenstr(op));
+		/* Only the low word of a 128-bit count matters for counts that
+		 * are not undefined behaviour, and the backend shift takes a
+		 * 64-bit count. */
+		if (rp & PROPINT128)
+			r = exprconvert(r, &typeulong);
 		l = exprpromote(l);
 		r = exprpromote(r);
 		t = l->type;
@@ -1100,9 +1112,11 @@ builtinfunc(struct scope *s, enum builtinkind kind)
 		expect(TCOMMA, "after __builtin_choose_expr first expression");
 		b = assignexpr(s);
 		ev = eval(c);
-		if (ev->kind != EXPRCONST || !(ev->type->prop & PROPINT))
+		if (ev->kind != EXPRCONST || !(ev->type->prop & (PROPINT|PROPINT128)))
 			error(&tok.loc, "__builtin_choose_expr condition must be constant integer expression");
-		if (ev->u.constant.u != 0) {
+		if (ev->type->kind == TYPEINT128
+		    ? (ev->u.constant.u | ev->consthi) != 0
+		    : ev->u.constant.u != 0) {
 			delexpr(b);
 			e = a;
 		} else {
@@ -1284,7 +1298,7 @@ builtinfunc(struct scope *s, enum builtinkind kind)
 					error(&tok.loc, "index designator is only valid for array types");
 				idx = eval(expr(s));
 				expect(TRBRACK, "for index designator");
-				if (idx->kind == EXPRCONST && (idx->type->prop & PROPINT))
+				if (idx->kind == EXPRCONST && (idx->type->prop & (PROPINT|PROPINT128)))
 					offset += idx->u.constant.u * t->base->size;
 				else {
 					term = mkbinaryexpr(&tok.loc, TMUL,
@@ -1415,7 +1429,7 @@ postfixexpr(struct scope *s, struct expr *r)
 			}
 			if (arr->type->base->incomplete)
 				error(&tok.loc, "array is pointer to incomplete type");
-			if (!(idx->type->prop & PROPINT))
+			if (!(idx->type->prop & (PROPINT|PROPINT128)))
 				error(&tok.loc, "index is not an integer type");
 			e = mkunaryexpr(TMUL, mkbinaryexpr(&tok.loc, TADD, arr, idx));
 			expect(TRBRACK, "after array index");
@@ -1788,9 +1802,12 @@ condexpr(struct scope *s)
 		struct expr *ev = eval(e);
 		if (ev != e)
 			e = ev;
-		if (e->kind == EXPRCONST && (e->type->prop & PROPINT)) {
+		if (e->kind == EXPRCONST &&
+		    (e->type->prop & (PROPINT|PROPINT128))) {
 			haveconst = true;
-			condval = e->u.constant.u != 0;
+			condval = e->type->kind == TYPEINT128
+				? (e->u.constant.u | e->consthi) != 0
+				: e->u.constant.u != 0;
 		}
 	}
 	if (tok.kind == TCOLON)
@@ -1837,8 +1854,13 @@ condexpr(struct scope *s)
 		}
 	}
 	e = eval(e);
-	if (e->kind == EXPRCONST && e->type->prop & PROPINT)
-		return exprconvert(e->u.constant.u ? l : r, t);
+	if (e->kind == EXPRCONST && (e->type->prop & (PROPINT|PROPINT128))) {
+		int condval = e->type->kind == TYPEINT128
+			? (e->u.constant.u | e->consthi) != 0
+			: e->u.constant.u != 0;
+
+		return exprconvert(condval ? l : r, t);
+	}
 	e = mkexpr(EXPRCOND, t, e);
 	e->u.cond.t = l;
 	e->u.cond.f = r;

@@ -242,6 +242,11 @@ struct decl {
 			bool addrtaken;
 			/* an asm output operand wrote this object (see markasmdest) */
 			bool asmoutmodified;
+			/* materialised inline-call argument with an incoming
+			 * constant; late assignments are still flow-checked by
+			 * asmimm_resolve, but must not be rejected after the
+			 * fact by asmimmcheck */
+			bool inlconst;
 			unsigned long long constinit;
 			/* stable symbol address initializer (inline parameter binding) */
 			char *constsym;
@@ -270,6 +275,11 @@ struct decl {
 			unsigned long long needmask;
 			unsigned long long parammod;
 			unsigned long long paramasmout;
+			/* where the body first needed a constant argument; used
+			 * for the deferred diagnostic if the function is ever
+			 * referenced out of line */
+			bool inldiagset;
+			struct location inldiag;
 			/* forward-declared inline call: parse the body again once
 			 * the whole translation unit has been seen */
 			bool deferbody;
@@ -655,10 +665,12 @@ void funcswitch(struct func *, struct value *, struct switchcases *, struct bloc
 void funcprealloc(struct func *, struct decl *);
 void funcinit(struct func *, struct decl *, struct init *, bool);
 void asmimmcheck(struct func *);
+void asmimmpurge(void);
 void funcnoteinline(struct func *);
 void emitdeferredfuncs(void);
 void funcasm(struct func *, const char *, struct asmoperand *, size_t, size_t,
-             char **, size_t, struct asmlabel *, size_t, bool, bool);
+             char **, size_t, struct asmlabel *, size_t, bool, bool,
+             struct location);
 struct func *mkstmtfunc(struct func *);
 void funcemitsub(struct func *, struct func *);
 void funcruncleanup(struct func *, struct scope *);

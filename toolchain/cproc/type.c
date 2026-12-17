@@ -10,6 +10,15 @@
 	.u.arith = {.issigned = s, .width = n * 8}, \
 	.prop = PROPSCALAR|PROPARITH|PROPREAL|PROPINT|p, \
 }
+/* 128-bit integer types are not PROPINT: the PROPINT-only paths assume a
+ * value that fits in one QBE temporary (size <= 8), whereas __int128 is
+ * represented as a 16-byte aggregate.  Integer contexts that do accept
+ * 128-bit values check PROPINT|PROPINT128 explicitly. */
+#define INTTYPE128(k, n, s) { \
+	.kind = k, .size = n, .align = n, \
+	.u.arith = {.issigned = s, .width = n * 8}, \
+	.prop = PROPSCALAR|PROPARITH|PROPREAL|PROPINT128, \
+}
 #define FLTTYPE(k, n) { \
 	.kind = k, .size = n, .align = n, \
 	.prop = PROPSCALAR|PROPARITH|PROPREAL|PROPFLOAT, \
@@ -40,8 +49,8 @@ struct type typeullong  = INTTYPE(TYPELLONG, 8, false, 0);
  * so the 8-byte-or-less integer paths never see it; the backend
  * represents a value of this type as a 16-byte aggregate.
  */
-struct type typeint128  = INTTYPE(TYPEINT128, 16, true, PROPINT128);
-struct type typeuint128 = INTTYPE(TYPEINT128, 16, false, PROPINT128);
+struct type typeint128  = INTTYPE128(TYPEINT128, 16, true);
+struct type typeuint128 = INTTYPE128(TYPEINT128, 16, false);
 
 struct type typefloat   = FLTTYPE(TYPEFLOAT, 4);
 struct type typedouble  = FLTTYPE(TYPEDOUBLE, 8);
@@ -198,8 +207,21 @@ typecompatible(struct type *t1, struct type *t2)
 	case TYPEFUNC:
 		if (t1->u.func.isvararg != t2->u.func.isvararg)
 			return false;
-		if (t1->u.func.noproto || t2->u.func.noproto)
+		if (t1->u.func.noproto || t2->u.func.noproto) {
+			/* C11 6.7.6.3p15: with an empty (no-prototype)
+			 * parameter list on one side, each parameter of the
+			 * prototype must be compatible with its default
+			 * promotion, and the prototype cannot be variadic. */
+			struct type *proto = t1->u.func.noproto ? t2 : t1;
+
+			if (proto->u.func.isvararg)
+				return false;
+			for (p1 = proto->u.func.params; p1; p1 = p1->next)
+				if (!typecompatible(p1->type,
+				                    typepromote(p1->type, -1)))
+					return false;
 			goto derived;
+		}
 		for (p1 = t1->u.func.params, p2 = t2->u.func.params; p1 && p2; p1 = p1->next, p2 = p2->next) {
 			if (!typecompatible(p1->type, p2->type))
 				return false;

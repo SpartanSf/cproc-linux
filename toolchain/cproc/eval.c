@@ -157,7 +157,7 @@ mul128(struct i128c a, struct i128c b)
 {
 	unsigned long long al = a.lo & 0xffffffffull, ah = a.lo >> 32;
 	unsigned long long bl = b.lo & 0xffffffffull, bh = b.lo >> 32;
-	unsigned long long p0 = a.lo * b.lo;
+	unsigned long long p0 = al * bl;
 	unsigned long long p1 = al * bh;
 	unsigned long long p2 = ah * bl;
 	unsigned long long p3 = ah * bh;
@@ -537,7 +537,11 @@ eval(struct expr *expr)
 				if (t->prop & PROPFLOAT) {
 					error(&tok.loc, "conversion of an __int128 constant to floating point is not supported");
 				}
-				expr->u.constant.u = l->u.constant.u;
+				/* _Bool is the truth value of the whole 128-bit
+				 * constant, not of its low word. */
+				expr->u.constant.u = t->kind == TYPEBOOL
+					? (l->u.constant.u | l->consthi) != 0
+					: l->u.constant.u;
 				expr->consthi = 0;
 			} else if (l->type->prop & PROPINT && t->prop & PROPFLOAT) {
 #ifndef ZEHNIX_NO_FLOAT

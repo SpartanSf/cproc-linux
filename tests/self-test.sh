@@ -64,7 +64,8 @@ for name in driver_config driver_basic attr_align asm_thunk attr_parse \
          volatile_sideeffect barrier foldload shiftzero \
          pragma_operator builtin_strlen asm_imm_const empty_inner_init \
          local_align64 dead_argument dead_branch_fold inline_once int128 \
-         inline_asm_const; do
+         inline_asm_const int128_arith asm_imm_addr asm_imm_inline \
+         asm_imm_cast; do
 	if compile_with "$CPROC" "$name"; then
 		linkrun "$name" "$TMP/$name.o" || true
 	else
@@ -97,6 +98,133 @@ else
 	else
 		note_fail "inline_asm_nonconst: wrong diagnostic"
 	fi
+fi
+
+# Negative case: a local written by an asm output is not a constant immediate.
+if "$DRIVER" -c -o "$TMP/asm_imm_output.o" \
+   "$ROOT/tests/asm_imm_output.c" >"$TMP/asm_imm_output.log" 2>&1; then
+	note_fail "asm_imm_output: compile should have failed"
+elif grep -q "asm immediate operand is not a constant expression" \
+     "$TMP/asm_imm_output.log"; then
+	note_pass "asm_imm_output rejected"
+else
+	note_fail "asm_imm_output: wrong diagnostic"
+fi
+
+# Negative case: a local copied from a mutable automatic object is not stable.
+if "$DRIVER" -c -o "$TMP/asm_imm_init.o" \
+   "$ROOT/tests/asm_imm_init.c" >"$TMP/asm_imm_init.log" 2>&1; then
+	note_fail "asm_imm_init: compile should have failed"
+elif grep -q "asm immediate operand is not a constant expression" \
+     "$TMP/asm_imm_init.log"; then
+	note_pass "asm_imm_init rejected"
+else
+	note_fail "asm_imm_init: wrong diagnostic"
+fi
+
+# Negative: 128-bit values are rejected with a specific diagnostic where the
+# backend cannot represent them.
+if "$CPROC" -c -o "$TMP/int128_switch.o" \
+   "$ROOT/tests/int128_switch.c" >"$TMP/int128_switch.log" 2>&1; then
+	note_fail "int128_switch: compile should have failed"
+elif grep -q "switch statement controlling expression cannot have __int128 type" \
+     "$TMP/int128_switch.log"; then
+	note_pass "int128_switch rejected"
+else
+	note_fail "int128_switch: wrong diagnostic"
+fi
+if "$CPROC" -c -o "$TMP/int128_array.o" \
+   "$ROOT/tests/int128_array.c" >"$TMP/int128_array.log" 2>&1; then
+	note_fail "int128_array: compile should have failed"
+elif grep -q "array length cannot have __int128 type" \
+     "$TMP/int128_array.log"; then
+	note_pass "int128_array rejected"
+else
+	note_fail "int128_array: wrong diagnostic"
+fi
+if "$DRIVER" -c -o "$TMP/int128_asmreg.o" \
+   "$ROOT/tests/int128_asmreg.c" >"$TMP/int128_asmreg.log" 2>&1; then
+	note_fail "int128_asmreg: compile should have failed"
+elif grep -q "asm register operand cannot have __int128 type" \
+     "$TMP/int128_asmreg.log"; then
+	note_pass "int128_asmreg rejected"
+else
+	note_fail "int128_asmreg: wrong diagnostic"
+fi
+
+# A recursive constant-propagating inline function must not crash the
+# compiler; it needs a diagnostic.
+if "$DRIVER" -c -o "$TMP/inline_asm_recursive.o" \
+   "$ROOT/tests/inline_asm_recursive.c" >"$TMP/inline_asm_recursive.log" 2>&1; then
+	note_fail "inline_asm_recursive: compile should have failed"
+elif grep -q "recursive or too deeply nested" \
+     "$TMP/inline_asm_recursive.log"; then
+	note_pass "inline_asm_recursive rejected"
+else
+	note_fail "inline_asm_recursive: wrong diagnostic"
+fi
+
+# An inline function that needs a constant argument cannot be referenced out
+# of line; the emitted body carries a deferred diagnostic instead of leaving
+# an undefined symbol.
+if "$DRIVER" -c -o "$TMP/inline_asm_addr.o" \
+   "$ROOT/tests/inline_asm_addr.c" >"$TMP/inline_asm_addr.log" 2>&1; then
+	note_fail "inline_asm_addr: compile should have failed"
+elif grep -q "cannot be referenced out of line" \
+     "$TMP/inline_asm_addr.log"; then
+	note_pass "inline_asm_addr rejected"
+else
+	note_fail "inline_asm_addr: wrong diagnostic"
+fi
+
+# asm diagnostics point at the asm statement itself (line 10 of the test).
+if "$DRIVER" -c -o "$TMP/inline_asm_location.o" \
+   "$ROOT/tests/inline_asm_location.c" >"$TMP/inline_asm_location.log" 2>&1; then
+	note_fail "inline_asm_location: compile should have failed"
+elif grep -q ":10: error: unsupported asm constraint 'z'" \
+     "$TMP/inline_asm_location.log"; then
+	note_pass "inline_asm_location line"
+else
+	note_fail "inline_asm_location: wrong diagnostic location"
+fi
+
+# An unknown "=@cc<cond>" flag output gets a compiler diagnostic.
+if "$DRIVER" -c -o "$TMP/asm_flag_bad.o" \
+   "$ROOT/tests/asm_flag_bad.c" >"$TMP/asm_flag_bad.log" 2>&1; then
+	note_fail "asm_flag_bad: compile should have failed"
+elif grep -q "unknown asm flag output '=@ccbogus'" \
+     "$TMP/asm_flag_bad.log"; then
+	note_pass "asm_flag_bad rejected"
+else
+	note_fail "asm_flag_bad: wrong diagnostic"
+fi
+
+# C11 no-prototype compatibility: float promotes to double, so a float
+# parameter cannot match an empty declaration; int parameters can.
+if "$DRIVER" -std=gnu11 -c -o "$TMP/noproto_promote.o" \
+   "$ROOT/tests/noproto_promote.c" >"$TMP/noproto_promote.log" 2>&1; then
+	note_fail "noproto_promote: compile should have failed"
+elif grep -q "redeclared with incompatible type" \
+     "$TMP/noproto_promote.log"; then
+	note_pass "noproto_promote rejected"
+else
+	note_fail "noproto_promote: wrong diagnostic"
+fi
+if "$DRIVER" -std=gnu11 -c -o "$TMP/noproto_ok.o" \
+   "$ROOT/tests/noproto_ok.c"; then
+	linkrun noproto_ok "$TMP/noproto_ok.o" || true
+else
+	note_fail "noproto_ok: compile"
+fi
+if "$DRIVER" -c -o "$TMP/hidden_weak_long.o" \
+   "$ROOT/tests/hidden_weak_long.c" &&
+   readelf -sW "$TMP/hidden_weak_long.o" |
+   grep -Eq 'WEAK[[:space:]]+HIDDEN.*aaaa' &&
+   readelf -sW "$TMP/hidden_weak_long.o" |
+   grep -Eq 'WEAK[[:space:]]+HIDDEN.*bbbb'; then
+	note_pass "hidden_weak_long directives"
+else
+	note_fail "hidden_weak_long: weak+hidden directives missing"
 fi
 
 # Freestanding smoke test: no libc, inline asm syscalls.

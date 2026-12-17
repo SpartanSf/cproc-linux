@@ -30,6 +30,7 @@ struct asmimm {
 	long long off;
 };
 static bool asmimm_resolve1(struct expr *, struct asmimm *, bool);
+static bool asmimm_readsmutableauto(struct expr *);
 
 static void
 ob_grow(size_t need)
@@ -2192,6 +2193,8 @@ static struct value *asmreadframe(struct func *, struct type *, unsigned long lo
 
 static bool inline_expand(struct func *, struct expr *, struct decl *,
                          struct value **);
+static bool inline_expand_inner(struct func *, struct expr *, struct decl *,
+                                struct value **);
 static unsigned long long expr_parammask(struct expr *, struct func *);
 
 struct value *
@@ -2793,7 +2796,8 @@ funcinit(struct func *func, struct decl *d, struct init *init, bool hasinit)
 				     ce->type->kind == TYPEPOINTER)) {
 					d->u.obj.constinit_valid = true;
 					d->u.obj.constinit = ce->u.constant.u;
-				} else if (asmimm_resolve1(ce, &im, false)) {
+				} else if (!asmimm_readsmutableauto(ce) &&
+				           asmimm_resolve1(ce, &im, false)) {
 					d->u.obj.constinit_valid = true;
 					if (im.sym) {
 						d->u.obj.constsym = im.sym;
@@ -3702,6 +3706,15 @@ struct asmimmuse {
 static struct asmimmuse *asmimmuses;
 static size_t nasmimmuses, casmimmuses;
 
+/* Drop pending asm-immediate uses, e.g. before a body is re-parsed from its
+ * recorded tokens; the replay records them again with the declarations that
+ * the emitted body actually uses. */
+void
+asmimmpurge(void)
+{
+	nasmimmuses = 0;
+}
+
 static void
 asmimmnote(struct decl *d, struct location loc)
 {
@@ -3715,12 +3728,33 @@ asmimmnote(struct decl *d, struct location loc)
 	nasmimmuses++;
 }
 
+/* Attach a raw-as assembler directive to the function, so it is emitted only
+ * together with that function's body (and stays silent for an unused inline
+ * definition that is never emitted). */
+static void
+funcdeferasm(struct func *f, const char *text, size_t len)
+{
+	struct outbuf cap = {0};
+	struct outbuf *saved = out;
+	struct datatext *dt;
+	struct func *root;
+
+	out = &cap;
+	emitrawasm(text, len);
+	out = saved;
+	dt = xmalloc(sizeof *dt);
+	dt->text = cap.buf ? cap.buf : xmalloc(1);
+	dt->len = cap.len;
+	root = f->root ? f->root : f;
+	dt->next = root->deferred;
+	root->deferred = dt;
+}
+
 void
 asmimmcheck(struct func *f)
 {
 	size_t i;
 
-	(void)f;
 	for (i = 0; i < nasmimmuses; i++) {
 		struct decl *d = asmimmuses[i].decl;
 		struct asbuf eb = {0};
@@ -3729,6 +3763,8 @@ asmimmcheck(struct func *f)
 		const char *q;
 
 		if (!d->u.obj.modified && !d->u.obj.addrtaken)
+			continue;
+		if (d->u.obj.inlconst)
 			continue;
 		snprintf(msg, sizeof msg,
 		         "%s:%zu: error: asm immediate operand '%s' is not a "
@@ -3743,7 +3779,10 @@ asmimmcheck(struct func *f)
 			sbputn(&eb, q, 1);
 		}
 		sbputs(&eb, "\"\n\t.popsection\n");
-		emitrawasm(eb.s, eb.len);
+		if (f)
+			funcdeferasm(f, eb.s, eb.len);
+		else
+			emitrawasm(eb.s, eb.len);
 	}
 	nasmimmuses = 0;
 }
@@ -3804,6 +3843,58 @@ asmimm_lval1(struct expr *e, struct asmimm *out, bool note)
 	return false;
 }
 
+/* True if e reads an automatic object that is not const-qualified (and could
+ * therefore change between executions of an initializer, e.g. in a loop).
+ * Such a value must not be folded into another local, whose initializer is
+ * only lowered once. */
+static bool
+asmimm_readsmutableauto(struct expr *e)
+{
+	struct decl *d;
+
+	for (; e; e = e->next) {
+		if (e->kind == EXPRIDENT) {
+			d = e->u.ident.decl;
+			if (d->kind == DECLOBJECT && d->u.obj.storage == SDAUTO &&
+			    !(d->qual & QUALCONST) &&
+			    !(d->type->qual & QUALCONST))
+				return true;
+		}
+		if (asmimm_readsmutableauto(e->base) ||
+		    asmimm_readsmutableauto(e->toeval))
+			return true;
+		switch (e->kind) {
+		case EXPRCALL:
+			if (asmimm_readsmutableauto(e->u.call.args))
+				return true;
+			break;
+		case EXPRBINARY:
+			if (asmimm_readsmutableauto(e->u.binary.l) ||
+			    asmimm_readsmutableauto(e->u.binary.r))
+				return true;
+			break;
+		case EXPRCOND:
+			if (asmimm_readsmutableauto(e->u.cond.t) ||
+			    asmimm_readsmutableauto(e->u.cond.f))
+				return true;
+			break;
+		case EXPRASSIGN:
+			if (asmimm_readsmutableauto(e->u.assign.l) ||
+			    asmimm_readsmutableauto(e->u.assign.r))
+				return true;
+			break;
+		case EXPRBUILTIN:
+			for (int i = 0; i < 3; i++)
+				if (asmimm_readsmutableauto(e->u.builtin.arg[i]))
+					return true;
+			break;
+		default:
+			break;
+		}
+	}
+	return false;
+}
+
 static bool
 asmimm_resolve1(struct expr *e, struct asmimm *out, bool note)
 {
@@ -3830,8 +3921,13 @@ asmimm_resolve1(struct expr *e, struct asmimm *out, bool note)
 		    !(d->type->qual & QUALVOLATILE)) {
 			/* const object with a constant initializer: the value
 			 * can never change, so use it instead of the symbol. */
-			out->sym = NULL;
-			out->off = (long long)d->u.obj.constinit;
+			if (d->u.obj.constsym && *d->u.obj.constsym) {
+				out->sym = d->u.obj.constsym;
+				out->off = d->u.obj.constoff;
+			} else {
+				out->sym = NULL;
+				out->off = (long long)d->u.obj.constinit;
+			}
 			return true;
 		}
 		if (d->kind == DECLOBJECT && d->u.obj.storage == SDAUTO) {
@@ -3847,6 +3943,7 @@ asmimm_resolve1(struct expr *e, struct asmimm *out, bool note)
 			if ((!d->u.obj.constinit_valid &&
 			     !(d->u.obj.constsym && *d->u.obj.constsym)) ||
 			    d->u.obj.modified ||
+			    d->u.obj.asmoutmodified ||
 			    d->u.obj.addrtaken ||
 			    (d->qual & QUALVOLATILE) ||
 			    (d->type->qual & QUALVOLATILE) ||
@@ -3864,7 +3961,15 @@ asmimm_resolve1(struct expr *e, struct asmimm *out, bool note)
 			}
 			return true;
 		}
-		if (d->kind != DECLOBJECT && d->kind != DECLFUNC)
+		/*
+		 * A bare object designator is its value, not its address; only
+		 * a function designator (or an array, which decays to its first
+		 * element address) is a constant address here.  Address
+		 * constants of objects reach here through '&' (asmimm_lval1) or
+		 * through a folded const pointer initializer.
+		 */
+		if (d->kind != DECLFUNC &&
+		    !(d->kind == DECLOBJECT && e->type->kind == TYPEARRAY))
 			return false;
 		out->sym = asmdeclsym(d);
 		out->off = 0;
@@ -3880,11 +3985,34 @@ asmimm_resolve1(struct expr *e, struct asmimm *out, bool note)
 			return true;
 		}
 		return false;
-	case EXPRCAST:
-		if (e->type->kind == TYPEPOINTER ||
-		    (e->type->prop & PROPINT))
-			return asmimm_resolve1(e->base, out, note);
-		return false;
+	case EXPRCAST: {
+		unsigned long long m;
+
+		if (e->type->kind != TYPEPOINTER &&
+		    !(e->type->prop & PROPINT))
+			return false;
+		if (!asmimm_resolve1(e->base, out, note))
+			return false;
+		if (out->sym)
+			return true;
+		if (e->type->kind == TYPEBOOL) {
+			out->off = out->off != 0;
+		} else if (e->type->kind == TYPEPOINTER) {
+			if (cproc_target_ptrsize == 4) {
+				out->off &= 0xffffffffull;
+				out->off = (long long)(unsigned int)out->off;
+			}
+		} else if (e->type->size < 8) {
+			/* Apply the target type's width and signedness to the
+			 * folded value, e.g. (unsigned char)k or (signed char)k
+			 * of a const object whose value is only known here. */
+			m = 1ull << e->type->u.arith.width - 1;
+			out->off &= m | m - 1;
+			if (e->type->u.arith.issigned)
+				out->off = (long long)((out->off ^ m) - m);
+		}
+		return true;
+	}
 	case EXPRBINARY: {
 		long long lo, ro;
 		if (e->op != TADD && e->op != TSUB)
@@ -3929,17 +4057,36 @@ asmimm_resolve(struct expr *e, struct asmimm *out)
 	return asmimm_resolve1(e, out, true);
 }
 
+/* Mark an inline function as requiring inlined calls, and remember where the
+ * first unresolvable constant operand was seen for the deferred diagnostic
+ * emitted when the function has to be referenced out of line. */
+static void
+funcneedinline(struct decl *d, struct location loc)
+{
+	d->u.func.needsinline = true;
+	if (!d->u.func.inldiagset) {
+		d->u.func.inldiag = loc;
+		d->u.func.inldiagset = true;
+	}
+}
+
 static bool
 inl_stable(struct expr *arg, struct asmimm *imm, struct expr **subst)
 {
-	struct expr *test;
+	struct expr *test, *save;
+	bool ok;
 
+	/* arg is a node in the call argument list; its ->next is the next
+	 * argument, not part of this expression.  Detach it so the copy is
+	 * a copy of this expression only, not of the rest of the list. */
+	save = arg->next;
+	arg->next = NULL;
 	test = copyexpr(arg);
-	if (!asmimm_resolve1(test, imm, false))
-		return false;
-	if (subst)
+	ok = asmimm_resolve1(test, imm, false);
+	if (ok && subst)
 		*subst = copyexpr(arg);
-	return true;
+	arg->next = save;
+	return ok;
 }
 
 struct inlparam {
@@ -3959,7 +4106,7 @@ struct inlparam {
  * propagation case, where the enclosing inline function is marked and the
  * call is replaced by a dummy value), 0 when it should be lowered normally. */
 static bool
-inline_expand(struct func *f, struct expr *e, struct decl *d, struct value **ret)
+inline_expand_inner(struct func *f, struct expr *e, struct decl *d, struct value **ret)
 {
 	static unsigned inlid;
 	struct type *ft, *rt;
@@ -4011,7 +4158,7 @@ inline_expand(struct func *f, struct expr *e, struct decl *d, struct value **ret
 						                  : ((1ull << cnt) - 1);
 				}
 				if (dmask) {
-					curfunc->decl->u.func.needsinline = true;
+					funcneedinline(curfunc->decl, tok.loc);
 					curfunc->decl->u.func.needmask |= dmask;
 					*ret = rt == &typevoid ? NULL : mkintconst(0);
 					free(pi);
@@ -4039,8 +4186,13 @@ inline_expand(struct func *f, struct expr *e, struct decl *d, struct value **ret
 
 	s = mkscope(&filescope);
 	for (i = 0, pd = ft->u.func.params; pd; pd = pd->next, i++) {
-		if (!pd->name)
+		if (!pd->name) {
+			/* An unnamed parameter is never read, but its argument
+			 * still has to be evaluated for its side effects. */
+			if (!pi[i].subst)
+				funcexpr(f, pi[i].arg);
 			continue;
+		}
 		npd = mkdecl(pd->name, DECLOBJECT, pd->type, pd->qual, LINKNONE);
 		npd->u.obj.storage = SDAUTO;
 		if (pd->type->align > npd->u.obj.align)
@@ -4049,9 +4201,17 @@ inline_expand(struct func *f, struct expr *e, struct decl *d, struct value **ret
 			npd->u.obj.inlsubst = pi[i].substexpr;
 		} else {
 			funcalloc(f, npd);
-			if (pi[i].haveimm &&
-			    !(d->u.func.parammod & (1ull << i))) {
+			/*
+			 * Keep the incoming constant even when the parameter is
+			 * assigned later in the body: the asm input operand is
+			 * evaluated before any such assignment, and each
+			 * expansion stores the argument again.  asmimm_resolve
+			 * still rejects reads made after an assignment or after
+			 * an asm output wrote the parameter.
+			 */
+			if (pi[i].haveimm) {
 				npd->u.obj.constinit_valid = true;
+				npd->u.obj.inlconst = true;
 				if (pi[i].imm.sym) {
 					npd->u.obj.constsym = pi[i].imm.sym;
 					npd->u.obj.constoff = pi[i].imm.off;
@@ -4110,6 +4270,30 @@ inline_expand(struct func *f, struct expr *e, struct decl *d, struct value **ret
 	}
 	free(pi);
 	return true;
+}
+
+/*
+ * A function that needs inlining may call itself (directly or through a
+ * wrapper) with an argument that is again a constant.  Constant propagation
+ * normally terminates, but a call that keeps the same argument recurses
+ * forever.  Bound the expansion depth and give a diagnostic instead of
+ * overflowing the host stack.
+ */
+#define INLMAXDEPTH 256
+static int inldepth;
+
+static bool
+inline_expand(struct func *f, struct expr *e, struct decl *d, struct value **ret)
+{
+	bool r;
+
+	if (inldepth >= INLMAXDEPTH)
+		error(&tok.loc, "inline expansion of '%s' is recursive or too deeply nested",
+		      d->name);
+	inldepth++;
+	r = inline_expand_inner(f, e, d, ret);
+	inldepth--;
+	return r;
 }
 
 static void
@@ -7443,10 +7627,27 @@ asmblank(const char *s)
 	return true;
 }
 
+static bool
+asmflagccok(const char *s)
+{
+	static const char *const names[] = {
+		"o", "no", "b", "c", "nae", "ae", "nb", "nc",
+		"e", "z", "ne", "nz", "be", "na", "a", "nbe",
+		"s", "ns", "p", "pe", "np", "po",
+		"l", "nge", "ge", "nl", "le", "ng", "g", "nle",
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof names / sizeof names[0]; i++)
+		if (strcmp(s, names[i]) == 0)
+			return true;
+	return false;
+}
+
 void
 funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
         size_t nout, char **clobs, size_t nclobs, struct asmlabel *labels,
-        size_t nlabels, bool extended, bool isvolatile)
+        size_t nlabels, bool extended, bool isvolatile, struct location asmkwloc)
 {
 	struct asmop *o;
 	struct lvalue *lv;
@@ -7464,7 +7665,7 @@ funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
 	enum instkind slotstore = wide ? ISTOREL : ISTOREW;
 	enum instkind slotload = wide ? ILOADL : ILOADW;
 
-	asmloc = tok.loc;
+	asmloc = asmkwloc;
 	if (isvolatile || clobmem) {
 		struct func *rf = f->root ? f->root : f;
 
@@ -7570,6 +7771,8 @@ funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
 		if (strncmp(c, "=@cc", 4) == 0 && c[4] != 0) {
 			if (i >= nout)
 				asmerr( "asm output constraint in input section");
+			if (!asmflagccok(c + 4))
+				asmerr( "unknown asm flag output '=@cc%s'", c + 4);
 			o[i].kind = ASM_FLAG;
 			o[i].flagcc = xalloc(strlen(c + 4) + 1);
 			strcpy((char *)o[i].flagcc, c + 4);
@@ -7671,7 +7874,7 @@ funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
 				if (pm) {
 					for (size_t k = 0; k < nout; k++)
 						markasmdest(inops[k].expr);
-					curfunc->decl->u.func.needsinline = true;
+					funcneedinline(curfunc->decl, asmloc);
 					curfunc->decl->u.func.needmask |= pm;
 					asmskip = true;
 					longjmp(asmerrjmp, 1);
@@ -7680,6 +7883,9 @@ funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
 			}
 		} else if (o[i].kind == ASM_REG) {
 			struct type *t = inops[i].expr->type;
+
+			if (t->kind == TYPEINT128)
+				asmerr( "asm register operand cannot have __int128 type");
 			if (!((t->prop & PROPINT) || t->kind == TYPEPOINTER))
 				asmerr( "asm register operand must have integer or pointer type");
 		}
@@ -8238,11 +8444,48 @@ qbeout_finish(void)
 
 static void emitfunc_emit(struct func *f, bool global);
 
+/* An inline function whose body needs a constant argument (asm "i" operand
+ * from a parameter) cannot be compiled as an ordinary function.  Its captured
+ * body is emitted only if something in the kept translation unit references
+ * the symbol (address taken, indirect call); in that case the assembler gets
+ * a deferred .error instead of the call ending up as an undefined symbol. */
+static void
+funcinlinediag(struct func *f)
+{
+	struct decl *d = f->decl;
+	struct asbuf eb = {0};
+	char msg[512];
+	const char *file = d->u.func.inldiag.file ? d->u.func.inldiag.file : "<input>";
+	const char *q;
+
+	snprintf(msg, sizeof msg,
+	         "%s:%zu: error: asm immediate operand in inline function '%s' "
+	         "is not a constant expression; the function cannot be "
+	         "referenced out of line",
+	         file, d->u.func.inldiag.line, d->name);
+	sbputs(&eb, ".pushsection .text,\"ax\",@progbits\n\t.error \"");
+	for (q = msg; *q; q++) {
+		if (*q == '"' || *q == '\\')
+			sbputn(&eb, "\\", 1);
+		sbputn(&eb, q, 1);
+	}
+	sbputs(&eb, "\"\n\t.popsection\n");
+	funcdeferasm(f, eb.s, eb.len);
+}
+
 void
 emitfunc(struct func *f, bool global)
 {
-	if (f->decl->u.func.needsinline)
-		return;
+	bool need;
+
+	need = f->decl->u.func.needsinline;
+	if (need && !f->decl->u.func.inlineonly) {
+		/* An externally visible inline definition still needs a real
+		 * symbol; emit it, and report the operand that cannot be
+		 * made constant in an out-of-line copy. */
+		if (f->decl->u.func.inldiagset)
+			funcinlinediag(f);
+	}
 	funcresolvegotos(f);
 	if (f->decl->u.func.inlineonly) {
 		struct inlinefn *in;
@@ -8255,6 +8498,10 @@ emitfunc(struct func *f, bool global)
 		if (!cap.buf)
 			cap.buf = xmalloc(1);
 		classify_inline_body(f, cap.buf, cap.len);
+		/* Kept with the inline copy: only written if the symbol is
+		 * actually referenced by code that is emitted. */
+		if (need && f->decl->u.func.inldiagset)
+			funcinlinediag(f);
 		in = xmalloc(sizeof(*in));
 		in->name = f->decl->asmname ? f->decl->asmname : f->decl->name;
 		in->namelen = strlen(in->name);
@@ -8546,7 +8793,9 @@ emitdataraw(struct decl *d, struct init *init)
 	 * cproc-linux: remember file-scope const scalars initialised with a
 	 * constant.  asm "i" operands must then use the value, not the
 	 * symbol address (the address would neither be an immediate the
-	 * assembler accepts nor the value GCC substitutes).
+	 * assembler accepts nor the value GCC substitutes).  A const pointer
+	 * initialised with an address constant is also remembered: its value
+	 * is that address, not the address of the pointer object.
 	 */
 	if (init && !init->next &&
 	    ((d->qual & QUALCONST) || (d->type->qual & QUALCONST)) &&
@@ -8554,10 +8803,18 @@ emitdataraw(struct decl *d, struct init *init)
 	    d->type->size <= 8 &&
 	    ((d->type->prop & PROPINT) || d->type->kind == TYPEPOINTER) &&
 	    init->start == 0 && init->end == d->type->size &&
-	    !init->bits.before && !init->bits.after &&
-	    init->expr->kind == EXPRCONST) {
-		d->u.obj.constinit_valid = true;
-		d->u.obj.constinit = init->expr->u.constant.u;
+	    !init->bits.before && !init->bits.after) {
+		struct asmimm im;
+
+		if (init->expr->kind == EXPRCONST) {
+			d->u.obj.constinit_valid = true;
+			d->u.obj.constinit = init->expr->u.constant.u;
+		} else if (d->type->kind == TYPEPOINTER &&
+		           asmimm_resolve1(init->expr, &im, false) && im.sym) {
+			d->u.obj.constinit_valid = true;
+			d->u.obj.constsym = im.sym;
+			d->u.obj.constoff = im.off;
+		}
 	}
 	totalsize = d->type->size;
 	for (cur = init; cur; cur = cur->next)
