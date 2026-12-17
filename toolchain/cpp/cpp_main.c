@@ -45,7 +45,8 @@ int opt_64 = 1;
 #else
 int opt_64 = 0;
 #endif
-int opt_signed_char = 0;
+/* cproc targets signed char; only -funsigned-char clears this. */
+int opt_signed_char = 1;
 
 static void usage(void)
 {
@@ -68,22 +69,52 @@ static void add_opt(const char ***arr, int *n, const char *d)
 	(*arr)[(*n)++] = d;
 }
 
-static void add_inc(struct cpp_opts *c, const char *d, int is_system)
+static void add_inc(struct cpp_opts *c, const char *d, int kind)
 {
 	int n = c->ninc_dirs;
 	const char **nd = (const char **)realloc(c->inc_dirs,
 	                                        (size_t)(n + 1) * sizeof(char *));
 	int *ns = (int *)realloc((void *)c->inc_system,
 	                         (size_t)(n + 1) * sizeof(int));
-	if (nd == NULL || ns == NULL) {
+	int *nk = (int *)realloc((void *)c->inc_kind,
+	                         (size_t)(n + 1) * sizeof(int));
+	if (nd == NULL || ns == NULL || nk == NULL) {
 		fprintf(stderr, "cpp: out of memory\n");
 		exit(1);
 	}
 	c->inc_dirs = nd;
 	c->inc_system = ns;
+	c->inc_kind = nk;
 	c->inc_dirs[n] = d;
-	((int *)c->inc_system)[n] = is_system;
+	((int *)c->inc_system)[n] = (kind == CPP_INC_ISYSTEM ||
+	                             kind == CPP_INC_BUILTIN ||
+	                             kind == CPP_INC_IDIRAFTER);
+	((int *)c->inc_kind)[n] = kind;
 	c->ninc_dirs = n + 1;
+}
+
+/* Remember -D/-U in command-line order (cpp.c applies the single list
+ * sequentially, so a later -U can cancel an -D and vice versa). */
+static void add_defop(struct cpp_opts *c, char kind, const char *v)
+{
+	int n = c->ndef_order;
+	const char **nb = (const char **)realloc(c->def_order,
+	                                         (size_t)(n + 1) * sizeof(char *));
+	char *e;
+	if (nb == NULL) {
+		fprintf(stderr, "cpp: out of memory\n");
+		exit(1);
+	}
+	c->def_order = nb;
+	e = (char *)malloc(strlen(v) + 2U);
+	if (e == NULL) {
+		fprintf(stderr, "cpp: out of memory\n");
+		exit(1);
+	}
+	e[0] = kind;
+	strcpy(e + 1, v);
+	c->def_order[n] = e;
+	c->ndef_order = n + 1;
 }
 
 static void add_target(struct cpp_opts *c, const char *t, int quote)
@@ -165,7 +196,7 @@ int main(int argc, char **argv)
 		} else if (strncmp(a, "-I", 2) == 0) {
 			const char *d = a[2] ? a + 2 : (i + 1 < argc ? argv[++i] : NULL);
 			if (!d) usage();
-			add_inc(&copts, d, 0);
+			add_inc(&copts, d, CPP_INC_I);
 		} else if (strcmp(a, "-include") == 0 || strncmp(a, "-include", 8) == 0) {
 			const char *d = a[8] ? a + 8 : (i + 1 < argc ? argv[++i] : NULL);
 			if (!d) usage();
@@ -175,20 +206,21 @@ int main(int argc, char **argv)
 		           strcmp(a, "-iquote") == 0 || strncmp(a, "-iquote", 7) == 0) {
 			size_t plen = strncmp(a, "-isystem", 8) == 0 ? 8 :
 			              strncmp(a, "-idirafter", 10) == 0 ? 10 : 7;
-			int sysdir = (plen == 7) ? 0 : 1;
+			int kind = (plen == 7) ? CPP_INC_QUOTE :
+			           (plen == 8) ? CPP_INC_ISYSTEM : CPP_INC_IDIRAFTER;
 			const char *d = a[plen] ? a + plen : (i + 1 < argc ? argv[++i] : NULL);
 			if (!d) usage();
-			add_inc(&copts, d, sysdir);
+			add_inc(&copts, d, kind);
 		} else if (strcmp(a, "-nostdinc") == 0) {
 			copts.nostdinc = 1;
 		} else if (strncmp(a, "-D", 2) == 0) {
 			const char *d = a[2] ? a + 2 : (i + 1 < argc ? argv[++i] : NULL);
 			if (!d) usage();
-			add_opt(&copts.defs, &copts.ndefs, d);
+			add_defop(&copts, 'd', d);
 		} else if (strncmp(a, "-U", 2) == 0) {
 			const char *d = a[2] ? a + 2 : (i + 1 < argc ? argv[++i] : NULL);
 			if (!d) usage();
-			add_opt(&copts.undefs, &copts.nundefs, d);
+			add_defop(&copts, 'u', d);
 		} else if (strcmp(a, "-M") == 0) {
 			copts.dep_enabled = 1;
 			copts.dep_include_system = 1;
@@ -235,28 +267,25 @@ int main(int argc, char **argv)
 		} else if (strcmp(a, "-fsigned-char") == 0) {
 			opt_signed_char = 1;
 		} else if (strcmp(a, "-fshort-wchar") == 0) {
-			add_opt(&copts.defs, &copts.ndefs,
-			        "__WCHAR_TYPE__=short unsigned int");
+			add_defop(&copts, 'd', "__WCHAR_TYPE__=short unsigned int");
 		} else if (strcmp(a, "-x") == 0) {
 			if (i + 1 >= argc) usage();
 			if (strcmp(argv[i + 1], "assembler-with-cpp") == 0)
-				add_opt(&copts.defs, &copts.ndefs,
-				        "__ASSEMBLER__=1");
+				add_defop(&copts, 'd', "__ASSEMBLER__=1");
 			i++;
 		} else if (a[0] == '-' && a[1] == 'x' && a[2] != '\0') {
 			/* -xc / -xassembler-with-cpp: language selection is
 			 * the driver's business; cpp only sees text. */
 			if (strcmp(a + 2, "assembler-with-cpp") == 0)
-				add_opt(&copts.defs, &copts.ndefs,
-				        "__ASSEMBLER__=1");
+				add_defop(&copts, 'd', "__ASSEMBLER__=1");
 		} else if (strcmp(a, "-undef") == 0 || strcmp(a, "-P") == 0 ||
 			   strcmp(a, "-E") == 0 || strcmp(a, "-C") == 0 ||
 			   strcmp(a, "-c") == 0 || strcmp(a, "-S") == 0 ||
 			   strncmp(a, "-std=", 5) == 0) {
 			/* Accepted-and-ignored: cproc's driver passes
 			 * these through; Zehnix cpp has no equivalent
-			 * switches (-nostdinc is a no-op here: cpp.c
-			 * still falls back to /usr/include). */
+			 * switches.  (-nostdinc is handled below: it keeps
+			 * the built-in system directories off the chain.) */
 		} else if (a[0] == '-') {
 			fprintf(stderr, "cpp: unsupported option '%s'\n", a);
 			return 1;
@@ -270,14 +299,14 @@ int main(int argc, char **argv)
 	 * run over a staged tree (tools/host_il_check.py, or any test that
 	 * preprocesses with the host's cpp binary) points it elsewhere so
 	 * the *host's* headers are never mixed into a target build. */
-	{
+	if (!copts.nostdinc) {
 		const char *sysinc = getenv("ZEHNIX_CPP_SYSINC");
 		if (sysinc == NULL || *sysinc == '\0') {
 			if (CPROC_MULTIARCH_INC[0] != '\0')
-				add_inc(&copts, CPROC_MULTIARCH_INC, 1);
+				add_inc(&copts, CPROC_MULTIARCH_INC, CPP_INC_BUILTIN);
 			sysinc = "/usr/include";
 		}
-		add_inc(&copts, sysinc, 1);
+		add_inc(&copts, sysinc, CPP_INC_BUILTIN);
 	}
 
 	/* Default dependency output file when -M/-MM/-MD/-MMD is used

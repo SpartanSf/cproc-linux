@@ -709,7 +709,11 @@ dep_generate(struct depopts *dep, const char *src, const char *out_obj,
 	if (prep <= 0)
 		return prep < 0 ? 1 : 0;
 	struct strvec av = {0};
-	cpp_start_argv(&av, dep->m32, is_c, true);
+	/* -nostdinc used to be a no-op in the standalone cpp, so passing it
+	 * unconditionally here still searched the system directories.  It
+	 * now really excludes them; dependency generation must see them
+	 * unless the user asked for -nostdinc. */
+	cpp_start_argv(&av, dep->m32, is_c, dep->nostdinc);
 	if (!is_c)
 		sv_push(&av, "-D__ASSEMBLER__=1");
 	for (size_t k = 0; k < dep->flags.n; k++)
