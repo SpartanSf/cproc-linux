@@ -2,12 +2,14 @@
 
 ![Cproc-Linux](assets/wordmark.svg)
 
-**A self-hosted C compiler and Linux toolchain fork built on cproc + QBE — with a standalone `cpp`, custom x86_64/ELF binutils replacements, and a GCC-free Linux kernel build path.**
+**A host-bootstrapped C compiler and Linux toolchain fork built on cproc + QBE — with a standalone `cpp`, custom x86_64/ELF binutils replacements, and a GCC-free Linux kernel build path.**
 
-Cproc-Linux is a self-hosted C compiler/toolchain fork built on [cproc](https://git.sr.ht/~mcf/cproc)
+Cproc-Linux is a C compiler/toolchain fork built on [cproc](https://git.sr.ht/~mcf/cproc)
 and [QBE](https://c9x.me/compile/), with a standalone `cpp`, custom x86_64/ELF
 `as`/`ld`/`ar`/`nm`/`objcopy`/`readelf` replacements, and a Linux kernel build
 path that compiles both target C and native host tools without invoking GCC.
+The compiler and replacement binutils themselves are built with a host C
+compiler for bootstrap.
 It combines the Zehnix-lineage cproc/QBE port with fork-specific kernel-mode
 code generation, C/GNU extensions, dependency-file integration, and
 performance/code-size optimizations.
@@ -20,9 +22,11 @@ performance/code-size optimizations.
 ## Quick start
 
 Prerequisites: a POSIX shell, `make`, and a host C compiler (GCC or equivalent)
-to **bootstrap** the compiler/binutils sources themselves; `qemu-system-x86_64`
-and a static host C library only for boot smoke tests. The kernel build
-performed by `tools/build-kernel.sh` does not invoke host GCC.
+to **bootstrap** the compiler/binutils sources themselves and to link the
+host-side self-tests (the self-test harness defaults to `gcc` for linking and
+fallback checks); `qemu-system-x86_64` and a static host C library only for
+boot smoke tests. The kernel build performed by `tools/build-kernel.sh` does
+not invoke host GCC.
 
 ```sh
 # 1. Build the host toolchain (cpp, cproc, cproc-qbe, qbe, cc-cproc)
@@ -46,7 +50,10 @@ LINUX_SRC=/path/to/linux-tree ./tools/mk-initramfs.sh
 
 No Linux kernel source tree is bundled in this release; use a separate Linux
 6.12.x tree (the canonical config targets Linux 6.12.122). Generated build,
-boot-log, and temporary outputs go to `build/` and are ignored by Git.
+boot-log, and temporary outputs go to `build/` and are ignored by Git. The
+self-tests, cproc golden suite, and QBE amd64 suite were re-run against this
+baseline; the kernel-build and QEMU figures below are as reported for 0.2.0
+(see [docs/status.md](docs/status.md)).
 
 `tools/cc-cproc --version`, `-dumpmachine`, and `-dumpversion` expose the
 compiler identity expected by Linux Kbuild. See [docs/building.md](docs/building.md)
@@ -59,8 +66,8 @@ usage, and scratch-build verification.
   inline asm, kernel codegen, dependency files, driver fallback, GCC-free
   `cpp`/assembly/host-tool paths).
 - **Upstream suites:** cproc golden `runtests` **196/196**; QBE `tools/test.sh all`
-  **all fine** on amd64 (arm64/rv64 also pass when cross toolchains are
-  available; QBE has no i386 runner and i386 is covered by targeted tests).
+  **all fine** on amd64 (arm64/rv64 are reported to pass when cross toolchains
+  are available; QBE has no i386 runner and i386 is covered by targeted tests).
 - **GCC-free kernel build:** clean Linux 6.12.122 tree with canonical
   `configs/boot-cproc.config` and failing fake `gcc`/`cc`/`g++`/`clang`
   wrappers — **681 cproc ok (630 target C + 51 host-tool C), 0 gcc-fallback,
@@ -87,7 +94,8 @@ toolchain/
   qbe/                    Vendored QBE backend + fork patches (MIT)
   cpp/                    Standalone preprocessor (Zehnix-lineage cpp)
   binutils/               x86_64/ELF as, ld, ar, nm, objcopy, readelf replacements
-  inc/                    Minimal freestanding headers for binutils replacements
+    inc/                  Minimal ELF/packed/Zehnix headers for binutils sources
+  inc/                    Zehnix guest freestanding headers (limits, stdarg, stdint, ...)
 tools/                    Build/driver/boot scripts and cc-cproc.c
 tests/                    Compiler/driver self-tests (96 assertions)
 configs/                  Canonical kernel configs (boot-cproc.config, cproc-tiny.config, boot-tiny.config)

@@ -53,7 +53,7 @@ relicensed by Cproc-Linux.
 
 ## Brand assets and documentation
 
-The Cproc-Linux name, `assets/logo.svg`, `assets/wordmark.svg`, and original
+The Cproc-Linux name, `assets/mark.svg`, `assets/wordmark.svg`, and original
 project docs are part of this fork and are covered by the project licensing
 overview in `LICENSE` (ISC for original additions). Upstream cproc and QBE
 names and licenses remain the property of their respective authors.

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-labelledby="cproc-linux-mark-title cproc-linux-mark-desc">
+  <title id="cproc-linux-mark-title">Cproc-Linux mark</title>
+  <desc id="cproc-linux-mark-desc">A rounded-square Cproc-Linux mark: a stylized C with a small amber pipeline accent on an ink field.</desc>
+  <rect x="8" y="8" width="80" height="80" rx="18" fill="#17212B"/>
+  <path d="M60 34 A17 17 0 1 0 60 62" fill="none" stroke="#F6F4EE" stroke-width="8" stroke-linecap="round"/>
+  <rect x="58" y="46" width="14" height="4" rx="2" fill="#D98E04"/>
+</svg>
