@@ -443,6 +443,9 @@ qbetype(struct type *t)
 
 	if (t == &typevoid)
 		return v;
+	/* __int128 is an aggregate: its expressions are 16-byte addresses. */
+	if (t->kind == TYPEINT128)
+		return l;
 	if (!(t->prop & PROPSCALAR))
 		return l;
 	/* Zehnix patch: on an ILP32 target (frontend pointer size 4) a
@@ -564,6 +567,291 @@ funcbits(struct func *f, struct type *t, struct value *v, struct bitfield b)
 	return v;
 }
 
+/*
+ * __int128 support.  A 128-bit value is represented exactly like the
+ * kernel's struct fallback for u128: a 16-byte, 16-byte-aligned object,
+ * and an expression of that type is its address.  That reuses the
+ * existing aggregate code paths for assignment, function arguments,
+ * return values and asm "m" operands, and it matches the SysV ABI for
+ * __int128 (two INTEGER eightbytes: passed in two registers, returned
+ * in rax:rdx).  Arithmetic is lowered to 64-bit QBE operations here.
+ */
+
+/* Allocate n bytes in the function's start block (QBE allocs live there). */
+static struct value *
+funcallocbytes(struct func *f, unsigned long long n, int align)
+{
+	struct block *end = f->end;
+	bool saved = funcinst_startmode;
+	struct value *v;
+
+	funcinst_startmode = true;
+	f->end = f->start;
+	v = funcinst(f, align >= 16 ? IALLOC16 : align >= 8 ? IALLOC8 : IALLOC4,
+	             ptrclass, mkintconst(n), NULL);
+	f->end = end;
+	funcinst_startmode = saved;
+	return v;
+}
+
+/* Load word 0 (low) or 1 (high) of a 128-bit value, given its address. */
+static struct value *
+int128word(struct func *f, struct value *addr, int hi)
+{
+	if (hi)
+		addr = funcinst(f, IADD, ptrclass, addr, mkintconst(8));
+	return funcinst(f, ILOADL, 'l', addr, NULL);
+}
+
+/* Materialise a 128-bit value from two 64-bit words; returns its address. */
+static struct value *
+mkint128(struct func *f, struct value *lo, struct value *hi)
+{
+	struct value *p;
+
+	p = funcallocbytes(f, 16, 16);
+	funcinst(f, ISTOREL, 0, lo, p);
+	funcinst(f, ISTOREL, 0, hi, funcinst(f, IADD, ptrclass, p, mkintconst(8)));
+	return p;
+}
+
+static struct value *
+int128zero(struct func *f)
+{
+	return mkint128(f, mkintconst(0), mkintconst(0));
+}
+
+/* Zero-extend a 'w' comparison result to a 64-bit word. */
+static struct value *
+int128bool64(struct func *f, struct value *v)
+{
+	return funcinst(f, IEXTUW, 'l', v, NULL);
+}
+
+static struct value *
+int128add(struct func *f, struct value *a, struct value *b, bool sub)
+{
+	struct value *al = int128word(f, a, 0), *ah = int128word(f, a, 1);
+	struct value *bl = int128word(f, b, 0), *bh = int128word(f, b, 1);
+	struct value *lo, *hi, *carry;
+
+	if (sub) {
+		lo = funcinst(f, ISUB, 'l', al, bl);
+		carry = int128bool64(f, funcinst(f, ICULTL, 'w', al, bl));
+		hi = funcinst(f, ISUB, 'l',
+			funcinst(f, ISUB, 'l', ah, bh), carry);
+	} else {
+		lo = funcinst(f, IADD, 'l', al, bl);
+		carry = int128bool64(f, funcinst(f, ICULTL, 'w', lo, al));
+		hi = funcinst(f, IADD, 'l',
+			funcinst(f, IADD, 'l', ah, bh), carry);
+	}
+	return mkint128(f, lo, hi);
+}
+
+static struct value *
+int128neg(struct func *f, struct value *a)
+{
+	struct value *al = int128word(f, a, 0), *ah = int128word(f, a, 1);
+	struct value *lo, *hi, *borrow;
+
+	lo = funcinst(f, ISUB, 'l', mkintconst(0), al);
+	borrow = int128bool64(f, funcinst(f, ICNEL, 'w', al, mkintconst(0)));
+	hi = funcinst(f, ISUB, 'l',
+		funcinst(f, ISUB, 'l', mkintconst(0), ah), borrow);
+	return mkint128(f, lo, hi);
+}
+
+static struct value *
+int128bit(struct func *f, struct value *a, struct value *b, enum instkind op)
+{
+	struct value *lo, *hi;
+
+	lo = funcinst(f, op, 'l', int128word(f, a, 0), int128word(f, b, 0));
+	hi = funcinst(f, op, 'l', int128word(f, a, 1), int128word(f, b, 1));
+	return mkint128(f, lo, hi);
+}
+
+/* High 64 bits of the unsigned 64x64->128 product (four 32-bit mulu's). */
+static struct value *
+mulhu64(struct func *f, struct value *x, struct value *y)
+{
+	struct value *m = mkintconst(0xffffffffull);
+	struct value *xl, *xh, *yl, *yh, *p0, *p1, *p2, *p3, *mid;
+
+	xl = funcinst(f, IAND, 'l', x, m);
+	xh = funcinst(f, ISHR, 'l', x, mkintconst(32));
+	yl = funcinst(f, IAND, 'l', y, m);
+	yh = funcinst(f, ISHR, 'l', y, mkintconst(32));
+	p0 = funcinst(f, IMUL, 'l', xl, yl);
+	p1 = funcinst(f, IMUL, 'l', xl, yh);
+	p2 = funcinst(f, IMUL, 'l', xh, yl);
+	p3 = funcinst(f, IMUL, 'l', xh, yh);
+	mid = funcinst(f, IADD, 'l',
+		funcinst(f, ISHR, 'l', p0, mkintconst(32)),
+		funcinst(f, IADD, 'l',
+			funcinst(f, IAND, 'l', p1, m),
+			funcinst(f, IAND, 'l', p2, m)));
+	return funcinst(f, IADD, 'l', p3,
+		funcinst(f, IADD, 'l',
+			funcinst(f, ISHR, 'l', p1, mkintconst(32)),
+			funcinst(f, IADD, 'l',
+				funcinst(f, ISHR, 'l', p2, mkintconst(32)),
+				funcinst(f, ISHR, 'l', mid, mkintconst(32)))));
+}
+
+static struct value *
+int128mul(struct func *f, struct value *a, struct value *b)
+{
+	struct value *al = int128word(f, a, 0), *ah = int128word(f, a, 1);
+	struct value *bl = int128word(f, b, 0), *bh = int128word(f, b, 1);
+	struct value *lo, *hi;
+
+	lo = funcinst(f, IMUL, 'l', al, bl);
+	hi = funcinst(f, IADD, 'l',
+		funcinst(f, IADD, 'l',
+			funcinst(f, IMUL, 'l', ah, bl),
+			funcinst(f, IMUL, 'l', al, bh)),
+		mulhu64(f, al, bl));
+	return mkint128(f, lo, hi);
+}
+
+/* n < 64 constant shift helpers (n == 0 handled by the caller). */
+static struct value *
+int128shift_const(struct func *f, struct value *a, unsigned long long n,
+                  bool left, bool sign)
+{
+	struct value *al = int128word(f, a, 0), *ah = int128word(f, a, 1);
+	struct value *lo, *hi, *fill;
+
+	if (n == 0)
+		return a;
+	if (left) {
+		if (n >= 128)
+			return int128zero(f);
+		if (n < 64) {
+			lo = funcinst(f, ISHL, 'l', al, mkintconst(n));
+			hi = funcinst(f, IOR, 'l',
+				funcinst(f, ISHL, 'l', ah, mkintconst(n)),
+				funcinst(f, ISHR, 'l', al, mkintconst(64 - n)));
+		} else {
+			lo = mkintconst(0);
+			hi = funcinst(f, ISHL, 'l', al, mkintconst(n - 64));
+		}
+		return mkint128(f, lo, hi);
+	}
+	fill = sign
+		? funcinst(f, ISAR, 'l', ah, mkintconst(63))
+		: mkintconst(0);
+	if (n >= 128)
+		return mkint128(f, fill, fill);
+	if (n < 64) {
+		lo = funcinst(f, IOR, 'l',
+			funcinst(f, ISHR, 'l', al, mkintconst(n)),
+			funcinst(f, ISHL, 'l', ah, mkintconst(64 - n)));
+		hi = funcinst(f, sign ? ISAR : ISHR, 'l', ah, mkintconst(n));
+	} else {
+		lo = funcinst(f, sign ? ISAR : ISHR, 'l', ah, mkintconst(n - 64));
+		hi = fill;
+	}
+	return mkint128(f, lo, hi);
+}
+
+/* Bitwise select of two 64-bit values (no control flow). */
+static struct value *
+selectconst64(struct func *f, struct value *cond, struct value *yes, struct value *no)
+{
+	struct value *m, *inv;
+
+	m = funcinst(f, ISUB, 'l', mkintconst(0), int128bool64(f, cond));
+	inv = funcinst(f, IXOR, 'l', m, mkintconst(-1ull));
+	return funcinst(f, IOR, 'l',
+		funcinst(f, IAND, 'l', yes, m),
+		funcinst(f, IAND, 'l', no, inv));
+}
+
+/*
+ * Variable shift amount: branch-free selection of the three ranges
+ * (0, 1..63, >=64).  Shifts by >= 128 are undefined in C.
+ */
+static struct value *
+int128shift_var(struct func *f, struct value *a, struct value *n,
+                bool left, bool sign)
+{
+	struct value *al = int128word(f, a, 0), *ah = int128word(f, a, 1);
+	struct value *lt64, *eq0, *nm, *inv;
+	struct value *lo, *hi, *lo_lt, *hi_lt, *lo_ge, *hi_ge;
+
+	lt64 = funcinst(f, ICULTL, 'w', n, mkintconst(64));
+	eq0 = funcinst(f, ICEQL, 'w', n, mkintconst(0));
+	/* QBE requires shift counts below the width; keep every amount a
+	 * 6-bit value.  nm is n for n < 64 and n - 64 for 64 <= n < 128. */
+	nm = funcinst(f, IAND, 'l', n, mkintconst(63));
+	inv = funcinst(f, IAND, 'l',
+		funcinst(f, ISUB, 'l', mkintconst(64), nm), mkintconst(63));
+
+	if (left) {
+		lo_lt = funcinst(f, ISHL, 'l', al, nm);
+		hi_lt = funcinst(f, IOR, 'l',
+			funcinst(f, ISHL, 'l', ah, nm),
+			funcinst(f, ISHR, 'l', al, inv));
+		lo_ge = mkintconst(0);
+		hi_ge = funcinst(f, ISHL, 'l', al, nm);
+	} else {
+		lo_lt = funcinst(f, IOR, 'l',
+			funcinst(f, ISHR, 'l', al, nm),
+			funcinst(f, ISHL, 'l', ah, inv));
+		hi_lt = funcinst(f, sign ? ISAR : ISHR, 'l', ah, nm);
+		lo_ge = funcinst(f, sign ? ISAR : ISHR, 'l', ah, nm);
+		hi_ge = sign
+			? funcinst(f, ISAR, 'l', ah, mkintconst(63))
+			: mkintconst(0);
+	}
+	lo = selectconst64(f, lt64, lo_lt, lo_ge);
+	hi = selectconst64(f, lt64, hi_lt, hi_ge);
+	/* n == 0: the value is unchanged */
+	hi = selectconst64(f, eq0, ah, hi);
+	lo = selectconst64(f, eq0, al, lo);
+	return mkint128(f, lo, hi);
+}
+
+/* Compare two 128-bit values, returning a 'w' boolean. */
+static struct value *
+int128cmp(struct func *f, enum tokenkind op, struct value *a, struct value *b,
+          bool sign)
+{
+	struct value *al = int128word(f, a, 0), *ah = int128word(f, a, 1);
+	struct value *bl = int128word(f, b, 0), *bh = int128word(f, b, 1);
+	struct value *hieq, *hilt, *higt, *lolt, *logt, *lt, *gt, *eq;
+
+	if (sign) {
+		ah = funcinst(f, IXOR, 'l', ah, mkintconst(1ull << 63));
+		bh = funcinst(f, IXOR, 'l', bh, mkintconst(1ull << 63));
+	}
+	eq = funcinst(f, IAND, 'w',
+		funcinst(f, ICEQL, 'w', ah, bh),
+		funcinst(f, ICEQL, 'w', al, bl));
+	if (op == TEQL)
+		return eq;
+	if (op == TNEQ)
+		return funcinst(f, IXOR, 'w', eq, mkintconst(1));
+	hieq = funcinst(f, ICEQL, 'w', ah, bh);
+	hilt = funcinst(f, ICULTL, 'w', ah, bh);
+	higt = funcinst(f, ICULTL, 'w', bh, ah);
+	lolt = funcinst(f, ICULTL, 'w', al, bl);
+	logt = funcinst(f, ICULTL, 'w', bl, al);
+	lt = funcinst(f, IOR, 'w', hilt, funcinst(f, IAND, 'w', hieq, lolt));
+	gt = funcinst(f, IOR, 'w', higt, funcinst(f, IAND, 'w', hieq, logt));
+	switch (op) {
+	case TLESS:    return lt;
+	case TGREATER: return gt;
+	case TLEQ:     return funcinst(f, IOR, 'w', lt, eq);
+	case TGEQ:     return funcinst(f, IOR, 'w', gt, eq);
+	default:       fatal("internal error; bad 128-bit comparison");
+	}
+	return NULL;
+}
+
 static struct value *
 convert(struct func *f, struct type *dst, struct type *src, struct value *l)
 {
@@ -583,6 +871,32 @@ convert(struct func *f, struct type *dst, struct type *src, struct value *l)
 		dst = &typeulong;
 	if (dst->kind == TYPEVOID)
 		return NULL;
+	if (dst->kind == TYPEINT128) {
+		struct value *lo, *hi;
+
+		if (src->kind == TYPEINT128)
+			return l;
+		if (!(src->prop & PROPINT))
+			error(&tok.loc, "conversion from floating point to __int128 is not supported");
+		lo = convert(f, src->u.arith.issigned ? &typelong : &typeulong, src, l);
+		hi = src->u.arith.issigned
+			? funcinst(f, ISAR, 'l', lo, mkintconst(63))
+			: mkintconst(0);
+		return mkint128(f, lo, hi);
+	}
+	if (src->kind == TYPEINT128) {
+		struct value *lo = int128word(f, l, 0), *hi;
+
+		if (dst->kind == TYPEBOOL) {
+			hi = int128word(f, l, 1);
+			return funcinst(f, ICNEL, 'w',
+				funcinst(f, IOR, 'l', lo, hi), mkintconst(0));
+		}
+		if (!(dst->prop & PROPINT))
+			error(&tok.loc, "conversion from __int128 to floating point is not supported");
+		/* truncation: consumers use the narrower class */
+		return lo;
+	}
 	if (!(src->prop & PROPREAL) || !(dst->prop & PROPREAL))
 		fatal("internal error; unsupported conversion");
 	if (dst->kind == TYPEBOOL) {
@@ -908,6 +1222,13 @@ funcstore(struct func *f, struct type *t, enum typequal tq, struct lvalue lval,
 		funccopy(f, lval.addr, v, t->size, t->align, sv, dv);
 		break;
 	}
+	case TYPEINT128: {
+		int sv = (srcq & QUALVOLATILE) != 0;
+		int dv = (tq & QUALVOLATILE) != 0;
+
+		funccopy(f, lval.addr, v, 16, 16, sv, dv);
+		break;
+	}
 	case TYPEPOINTER:
 		t = &typeulong;
 		/* fallthrough */
@@ -943,6 +1264,7 @@ funcload(struct func *f, struct type *t, enum typequal tq, struct lvalue lval)
 	case TYPESTRUCT:
 	case TYPEUNION:
 	case TYPEARRAY:
+	case TYPEINT128:
 		return lval.addr;
 	}
 	qt = qbetype(t);
@@ -1142,6 +1464,12 @@ funcjnz(struct func *f, struct value *v, struct type *t, struct block *l1, struc
 		funcjmp(f, v->u.i ? l1 : l2);
 		return;
 	}
+	if (t && t->kind == TYPEINT128) {
+		/* true when either 64-bit word is non-zero */
+		v = funcinst(f, IOR, 'l',
+			int128word(f, v, 0), int128word(f, v, 1));
+		t = NULL;
+	}
 	if (t && v->kind != VALUE_INTCONST) {
 		assert(t->prop & PROPSCALAR);
 		/*
@@ -1320,7 +1648,8 @@ funclval(struct func *f, struct expr *e)
 		lval.addr = funcexpr(f, e->base);
 		break;
 	default:
-		if (e->type->kind != TYPESTRUCT && e->type->kind != TYPEUNION)
+		if (e->type->kind != TYPESTRUCT && e->type->kind != TYPEUNION &&
+		    e->type->kind != TYPEINT128)
 			error(&tok.loc, "expression is not an object");
 		lval.addr = funcexpr(f, e);
 	}
@@ -1829,11 +2158,12 @@ funcexpr(struct func *f, struct expr *e)
 	if (e->kind == EXPRCAST || e->kind == EXPRBINARY || e->kind == EXPRUNARY) {
 		struct type *et = e->type;
 		if ((et->prop & (PROPINT|PROPFLOAT)) ||
-		    et->kind == TYPEPOINTER) {
+		    et->kind == TYPEPOINTER || et->kind == TYPEINT128) {
 			struct expr *ev = evalcode(e);
 			if (ev->kind != EXPRCONST ||
 			    (ev->type->prop & (PROPINT|PROPFLOAT)) ||
-			    ev->type->kind == TYPEPOINTER)
+			    ev->type->kind == TYPEPOINTER ||
+			    ev->type->kind == TYPEINT128)
 				e = ev;
 		}
 	}
@@ -1859,6 +2189,9 @@ funcexpr(struct func *f, struct expr *e)
 		break;
 	case EXPRCONST:
 		t = e->type;
+		if (t->kind == TYPEINT128)
+			return mkint128(f, mkintconst(e->u.constant.u),
+			               mkintconst(e->consthi));
 		if (t->prop & PROPINT || t->kind == TYPEPOINTER)
 			return mkintconst(e->u.constant.u);
 #ifndef ZEHNIX_NO_FLOAT
@@ -1875,6 +2208,15 @@ funcexpr(struct func *f, struct expr *e)
 		lval = funclval(f, e->base);
 		l = funcload(f, e->base->type, e->base->qual, lval);
 		t = e->type;
+		if (t->kind == TYPEINT128) {
+			struct value *one = mkint128(f, mkintconst(1), mkintconst(0));
+			struct value *old = mkint128(f, int128word(f, l, 0),
+			                              int128word(f, l, 1));
+
+			v = int128add(f, old, one, e->op == TDEC);
+			v = funcstore(f, e->type, e->qual, lval, v, QUALNONE);
+			return e->u.incdec.post ? old : v;
+		}
 		if (t->kind == TYPEPOINTER) {
 			if (t->base->kind == TYPEARRAY && t->base->size == 0) {
 				r = t->base->u.array.size ? t->base->u.array.size : mkintconst(0);
@@ -1992,6 +2334,8 @@ funcexpr(struct func *f, struct expr *e)
 			return funcload(f, e->type, e->qual, (struct lvalue){r});
 		case TSUB:
 			r = funcexpr(f, e->base);
+			if (e->type->kind == TYPEINT128)
+				return int128neg(f, r);
 			return funcinst(f, INEG, qbetype(e->type).base, r, NULL);
 		}
 		fatal("internal error; unknown unary expression");
@@ -2056,6 +2400,41 @@ funcexpr(struct func *f, struct expr *e)
 		t = e->u.binary.l->type;
 		if (t->kind == TYPEPOINTER)
 			t = &typeulong;
+		if (t->kind == TYPEINT128) {
+			switch (e->op) {
+			case TADD:
+			case TSUB:
+				return int128add(f, l, r, e->op == TSUB);
+			case TMUL:
+				return int128mul(f, l, r);
+			case TBAND:
+				return int128bit(f, l, r, IAND);
+			case TBOR:
+				return int128bit(f, l, r, IOR);
+			case TXOR:
+				return int128bit(f, l, r, IXOR);
+			case TSHL:
+			case TSHR: {
+				struct expr *re = evalcode(e->u.binary.r);
+				bool sign = t->u.arith.issigned;
+
+				if (re->kind == EXPRCONST)
+					return int128shift_const(f, l, re->u.constant.u,
+					                         e->op == TSHL, sign);
+				r = convert(f, &typeulong, e->u.binary.r->type, r);
+				return int128shift_var(f, l, r, e->op == TSHL, sign);
+			}
+			case TLESS:
+			case TGREATER:
+			case TLEQ:
+			case TGEQ:
+			case TEQL:
+			case TNEQ:
+				return int128cmp(f, e->op, l, r, t->u.arith.issigned);
+			default:
+				fatal("internal error; unsupported __int128 operator");
+			}
+		}
 		/* Zehnix patch: pointer arithmetic on ILP32 runs in w
 		 * (addw; Kl address operands are admitted as Kw by
 		 * usecheck and the i386 backend operates on the low
@@ -2533,6 +2912,21 @@ emittype(struct type *t)
 	struct type *sub;
 	unsigned long long off;
 
+	if (t->kind == TYPEINT128) {
+		if (t->value)
+			return;
+		t->value = xalloc(sizeof(*t->value));
+		t->value->kind = VALUE_TYPE;
+		t->value->u.name = t->u.arith.issigned ? "int128" : "uint128";
+		t->value->id = ++id;
+		fputs("type ", stdout);
+		emitname(t->value);
+		/* The alignment matters: it is what makes QBE lay out
+		 * enclosing struct types the same way cproc does (16-byte
+		 * aligned member, size rounded to 16). */
+		fputs(" = align 16 { l, l }\n", stdout);
+		return;
+	}
 	if (t->value || t->kind != TYPESTRUCT && t->kind != TYPEUNION)
 		return;
 	t->value = xalloc(sizeof(*t->value));
@@ -7626,7 +8020,10 @@ dataitem(struct expr *expr, unsigned long long size)
 		dataitem(expr->u.binary.r, 0);
 		break;
 	case EXPRCONST:
-		if (expr->type->prop & PROPFLOAT) {
+		if (expr->type->kind == TYPEINT128) {
+			printf("l %llu, l %llu", expr->u.constant.u,
+			       expr->consthi);
+		} else if (expr->type->prop & PROPFLOAT) {
 #ifndef ZEHNIX_NO_FLOAT
 			printf("%c_%.17g", expr->type->size == 4 ? 's' : 'd', expr->u.constant.f);
 #else
@@ -7874,9 +8271,13 @@ emitdataraw(struct decl *d, struct init *init)
 			t = cur->expr->type;
 			if (t->kind == TYPEARRAY)
 				t = t->base;
-			ob_putc(qbetype(t).data);
-			ob_putc(' ');
-			dataitem(cur->expr, cur->end - cur->start);
+			if (t->kind == TYPEINT128) {
+				dataitem(cur->expr, cur->end - cur->start);
+			} else {
+				ob_putc(qbetype(t).data);
+				ob_putc(' ');
+				dataitem(cur->expr, cur->end - cur->start);
+			}
 			ob_putn(", ", 2);
 		}
 		offset = end;

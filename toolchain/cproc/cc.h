@@ -46,6 +46,7 @@ enum typekind {
 	TYPEENUM,
 	TYPELONG,
 	TYPELLONG,
+	TYPEINT128,
 	TYPEFLOAT,
 	TYPEDOUBLE,
 	TYPELDOUBLE,
@@ -70,6 +71,14 @@ enum typeprop {
 	PROPVM      = 1<<6, /* variably-modified type */
 	PROPFLEX    = 1<<7, /* struct with flexible array member */
 	PROPTRANSPARENT = 1<<8, /* transparent union */
+	/*
+	 * 128-bit integer (__int128).  Deliberately not PROPINT: the
+	 * existing PROPINT paths (integer promotions, asm operand
+	 * validation, switch cases, ...) all assume size <= 8, and a
+	 * 128-bit value is represented as a 16-byte aggregate by the
+	 * backend, not as a single QBE temporary.
+	 */
+	PROPINT128  = 1<<9,
 };
 
 struct bitfield {
@@ -352,6 +361,8 @@ struct expr {
 		} szof;
 		struct value *temp;
 	} u;
+	/* upper 64 bits of a PROPINT128 integer constant */
+	unsigned long long consthi;
 };
 
 struct init {
@@ -421,6 +432,7 @@ extern struct type typeshort, typeushort;
 extern struct type typeint, typeuint;
 extern struct type typelong, typeulong;
 extern struct type typellong, typeullong;
+extern struct type typeint128, typeuint128;
 extern struct type typefloat, typedouble, typeldouble;
 extern struct type typenullptr;
 extern struct type *typeadjvalist;

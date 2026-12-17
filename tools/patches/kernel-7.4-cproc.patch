@@ -3,31 +3,19 @@ the Cproc-Linux cproc/QBE toolchain.  Applied by tools/verify-kernel-7.4.sh.
 
 Retired by the shared toolchain (no longer patched here): the lib/crypto
 SIMD .S files (replacement assembler), _Pragma and __builtin_strlen, asm "i"
-operands from constant-initialised locals, dead call arguments, and
+operands from constant-initialised locals, dead call arguments,
 post-inline dead-branch elimination with single-call-site inlining (so
-include/linux/seqlock.h and arch/x86/kernel/fpu/regset.c need no workaround).
+include/linux/seqlock.h and arch/x86/kernel/fpu/regset.c need no workaround),
+and __int128 (types.h): cproc now implements __int128/__SIZEOF_INT128__, so
+the u128 struct fallback is gone.
 
-What remains is the missing __int128 (types.h, see
-toolchain/cproc/doc/int128.md) and asm "i" operands taken from function
-parameters, which needs call-site constant propagation into a function body
-(nospec-branch.h, cpufeature.h, asm.h).
+What remains is asm "i" operands taken from function parameters, which needs
+call-site constant propagation into a function body (nospec-branch.h,
+cpufeature.h, asm.h).
 
 Per-hunk classification and the reason each one is still here are in
 tools/patches/kernel-hunks-audit.md.
 
---- a/include/linux/types.h
-+++ b/include/linux/types.h
-@@ -12,6 +12,10 @@
- #ifdef __SIZEOF_INT128__
- typedef __s128 s128;
- typedef __u128 u128;
-+#else
-+/* cproc has no __int128; restore the pre-7.4 fallback so u128-using
-+ * headers (arch/x86/asm/cmpxchg_64.h) parse. */
-+typedef struct { __u64 low, high; } __aligned(16) u128;
- #endif
- 
- typedef u32 __kernel_dev_t;
 --- a/arch/x86/include/asm/nospec-branch.h
 +++ b/arch/x86/include/asm/nospec-branch.h
 @@ -590,6 +590,21 @@

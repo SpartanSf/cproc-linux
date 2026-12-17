@@ -43,6 +43,7 @@ enum typespec {
 	SPECUNSIGNED = 1<<11,
 	SPECCOMPLEX  = 1<<12,
 	SPECBITINT   = 1<<13,
+	SPECINT128   = 1<<14,
 
 	SPECLONGLONG = SPECLONG|SPECLONG2,
 };
@@ -423,6 +424,13 @@ declspecs(struct scope *s, enum storageclass *sc, enum funcspec *fs, int *align,
 			++ntypes;
 			next();
 			break;
+		case TINT128:
+			if (ts & SPECINT128)
+				error(&tok.loc, "duplicate '__int128'");
+			ts |= SPECINT128;
+			++ntypes;
+			next();
+			break;
 		case TLONG:
 			if (ts & SPECLONG2)
 				error(&tok.loc, "too many 'long'");
@@ -571,6 +579,12 @@ done:
 	case SPECBITINT:
 	case SPECBITINT|SPECSIGNED:             t = mkbitinttype(bits, true); break;
 	case SPECBITINT|SPECUNSIGNED:           t = mkbitinttype(bits, false); break;
+	case SPECINT128:
+	case SPECINT128|SPECINT:
+	case SPECINT128|SPECSIGNED:
+	case SPECINT128|SPECSIGNED|SPECINT:     t = &typeint128;   break;
+	case SPECINT128|SPECUNSIGNED:
+	case SPECINT128|SPECUNSIGNED|SPECINT:   t = &typeuint128;  break;
 	case SPECFLOAT:                         t = &typefloat;   break;
 	case SPECDOUBLE:                        t = &typedouble;  break;
 	case SPECLONG|SPECDOUBLE:               t = &typeldouble; break;

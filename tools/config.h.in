@@ -20,6 +20,7 @@ static const char *const preprocesscmd[] = {
 	"-D", "__CHAR_BIT__=8",
 	"-D", "__SIZEOF_INT__=4",
 	"-D", "__SIZEOF_LONG_LONG__=8",
+	"-D", "__SIZEOF_INT128__=16",
 	"-D", "__SIZEOF_SHORT__=2",
 	"-D", "__SIZEOF_FLOAT__=4",
 	"-D", "__SIZEOF_DOUBLE__=8",

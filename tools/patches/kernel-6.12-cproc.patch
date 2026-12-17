@@ -5,27 +5,17 @@ Retired by the shared toolchain (no longer patched here):
   * asm "i" operands folded from constant-initialised locals (bug.h);
   * QBE dead-argument elision (vmlinux.lds.S section symbols);
   * post-inline dead-branch elimination and single-call-site inlining, so
-    fpu/regset.c and include/linux/seqlock.h need no __cproc__ workaround.
+    fpu/regset.c and include/linux/seqlock.h need no __cproc__ workaround;
+  * __int128 (types.h): cproc now implements __int128/__SIZEOF_INT128__,
+    so the u128 struct fallback is no longer needed.
 
-What remains is the missing __int128 (types.h, see
-toolchain/cproc/doc/int128.md) and asm "i" operands taken from function
-parameters, which needs call-site constant propagation into a function body
-(cpufeature.h, asm.h, nospec-branch.h).
+What remains is asm "i" operands taken from function parameters, which needs
+call-site constant propagation into a function body (cpufeature.h, asm.h,
+nospec-branch.h).
 
 Per-hunk classification and the reason each one is still here are in
 tools/patches/kernel-hunks-audit.md.
 
---- a/include/linux/types.h
-+++ b/include/linux/types.h
-@@ -13,6 +13,8 @@
- #ifdef __SIZEOF_INT128__
- typedef __s128 s128;
- typedef __u128 u128;
-+#else
-+typedef struct { __u64 low, high; } __aligned(16) u128;
- #endif
- 
- typedef u32 __kernel_dev_t;
 --- a/arch/x86/include/asm/cpufeature.h
 +++ b/arch/x86/include/asm/cpufeature.h
 @@ -175,6 +175,12 @@

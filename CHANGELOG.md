@@ -3,6 +3,51 @@
 All notable changes to Cproc-Linux are recorded here. The project version
 is tracked in `VERSION`.
 
+## 0.3.4 — 2026-12-17
+
+Native `__int128` support, retiring the `u128` kernel workaround. Both
+kernel compatibility patches drop from 4 files to 3.
+
+### `__int128`
+
+- New `TYPEINT128` type (`PROPINT128` kept separate from `PROPINT` so
+  size≤8 promotion/switch/asm assumptions stay untouched), 16-byte
+  alignment, signed and unsigned forms, `__SIZEOF_INT128__=16` predefined
+  in both host and Zehnix driver configs.
+- Two-word aggregate value model `{u64 lo, hi}` reusing cproc's aggregate
+  ABI: by-value args/returns, asm operands, struct/union members, pointer
+  casts, explicit `align 16` in QBE types.
+- Implemented: conversions to/from integers and pointers, `_Bool`,
+  sizeof/alignof, `+ - *`, unary `-`, bitwise ops, `++/--`, compound
+  assignments, constant and variable shifts, signed arithmetic right
+  shift, all comparisons, logical ops, truthiness, 128-bit constants and
+  static initialisers.
+- Verified with host differential tests against GCC across random and edge
+  operands and cross-compiler ABI calls, plus new golden/self-tests.
+- Not supported (documented in `toolchain/cproc/doc/int128.md`): 128-bit
+  `/` and `%` (clear error), float↔128 conversions, 128-bit constants in
+  64-bit-only constant expressions (switch/case, array bounds,
+  `_Static_assert` of 128-bit values), varargs `__int128`,
+  `_BitInt(128)`.
+
+### Patch reduction
+
+- Linux 6.12.122 and 7.4-rc7: kernel patch **4 → 3 files** (retired
+  `include/linux/types.h` `u128` fallback).
+- Remaining (both): `cpufeature.h`, `asm.h`, `nospec-branch.h` — asm
+  immediates that are `__always_inline` parameters; deferred second-pass
+  function emission is designed in `toolchain/cproc/doc/inline.md`.
+
+### Tests and verification
+
+- Self-tests: **110 passed, 0 failed** (new `int128.c`).
+- cproc golden: **206/206** (five new `int128-*` cases).
+- 6.12.122: 681 cproc ok, 0 fallback, boot OK.
+- 7.4-rc7: 683 CC + 18 HOSTCC, 0 fallback, boot OK, 1,572 objtool + 11
+  modpost + 0 compiler warnings.
+- musl, BusyBox, and full system boot remain green.
+- `VERSION` and tool strings bumped to `0.3.4`.
+
 ## 0.3.3 — 2026-12-17
 
 QBE optimisation work retires the dead-branch/dead-call kernel workarounds:

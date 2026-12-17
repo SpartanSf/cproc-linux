@@ -1,9 +1,9 @@
 # I built a Linux system without GCC or Clang
 
-*Draft announcement for the 0.3.3 release. Numbers are from the committed
+*Draft announcement for the 0.3.4 release. Numbers are from the committed
 verification scripts on a 16-core x86_64 host, December 2026.*
 
-Cproc-Linux 0.3.3 boots a complete Linux system whose kernel, C library,
+Cproc-Linux 0.3.4 boots a complete Linux system whose kernel, C library,
 shell, and core utilities were all compiled by a small C compiler built on
 [cproc](https://git.sr.ht/~mcf/cproc) and [QBE](https://c9x.me/compile/) —
 with a standalone preprocessor and custom `as`/`ld`/`ar`/`nm`/`objcopy`/
@@ -52,7 +52,7 @@ Linux 7.4-rc7:
 - 0 GCC fallbacks, 0 forbidden compiler invocations;
 - `bzImage` 1,520,640 bytes; `vmlinux` 10,937,608 bytes;
 - build time about 34 seconds on 16 cores;
-- 1,571 non-fatal `objtool` warnings and 11 modpost warnings.
+- 1,572 non-fatal `objtool` warnings and 11 modpost warnings.
 
 Linux 6.12.122 LTS:
 
@@ -68,20 +68,19 @@ logs.
 ## What is still patched
 
 This is not a claim that cproc is a drop-in GCC replacement. The verifiers
-apply a small kernel-side compatibility patch: 4 files for each of 6.12.122 and
+apply a small kernel-side compatibility patch: 3 files for each of 6.12.122 and
 7.4-rc7. The reasons are concrete compiler gaps:
 
-- no `__int128`, so the kernel gets a 16-byte `u128` fallback;
-- some inline-asm immediates are function parameters and need inlining or
-  cross-function constant propagation;
-- newer `get_user`/`put_user` asm-goto forms need an inline lowering path;
-- the replacement assembler does not yet accept the x86 SIMD crypto
-  instructions used by `sha256`/`blake2s`.
+- some inline-asm immediates are `__always_inline` parameters and need
+  deferred second-pass function emission (see
+  `toolchain/cproc/doc/inline.md`).
 
-0.3.3 retired several of the former workarounds: constant asm locals and
-`const` objects now fold, `_Pragma` is supported, `__builtin_strlen`
-folds, and dead same-TU arguments are elided. BusyBox now builds from
-unmodified sources.
+0.3.4 retired the other former workarounds: constant asm locals and
+`const` objects fold, `_Pragma` is supported, `__builtin_strlen` folds,
+dead same-TU arguments are elided, QBE folds integer identities and dead
+branches after inlining, native `__int128` works, and the replacement
+assembler encodes the kernel's SSE/SSSE3/AVX/AVX2/SHA primitives. BusyBox
+builds from unmodified sources.
 
 The toolchain fixes found along the way — cpp macro rescans and token
 boundaries, QBE `foldscale`, over-aligned codegen, non-mergeable string

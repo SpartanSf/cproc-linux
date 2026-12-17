@@ -41,6 +41,20 @@ mkconstexpr(struct type *t, unsigned long long n)
 
 	e = mkexpr(EXPRCONST, t, NULL);
 	e->u.constant.u = n;
+	e->consthi = 0;
+
+	return e;
+}
+
+/* 128-bit integer constant; lo is the low word, hi the high word. */
+static struct expr *
+mkconstexpr128(struct type *t, unsigned long long lo, unsigned long long hi)
+{
+	struct expr *e;
+
+	e = mkexpr(EXPRCONST, t, NULL);
+	e->u.constant.u = lo;
+	e->consthi = hi;
 
 	return e;
 }
@@ -211,6 +225,11 @@ exprassign(struct expr *e, struct type *t)
 	struct type *et;
 
 	et = e->type;
+	if (t->kind == TYPEINT128) {
+		if (!(et->prop & PROPARITH))
+			error(&tok.loc, "assignment to __int128 must be from arithmetic type");
+		return exprconvert(e, t);
+	}
 	switch (t->kind) {
 	case TYPEBOOL:
 		if (!(et->prop & PROPARITH) && et->kind != TYPEPOINTER && et->kind != TYPENULLPTR)
@@ -400,19 +419,23 @@ mkbinaryexpr(struct location *loc, enum tokenkind op, struct expr *l, struct exp
 		}
 		break;
 	case TMOD:
+		if (lp & PROPINT128 || rp & PROPINT128)
+			error(loc, "128-bit modulo is not supported");
 		if (!(lp & PROPINT) || !(rp & PROPINT))
 			error(loc, "operands to '%%' operator must be integer");
 		t = commonreal(&l, &r);
 		break;
 	case TMUL:
 	case TDIV:
+		if (op == TDIV && (lp & PROPINT128 || rp & PROPINT128))
+			error(loc, "128-bit division is not supported");
 		if (!(lp & PROPARITH) || !(rp & PROPARITH))
 			error(loc, "operands to '%s' operator must be arithmetic", tokenstr(op));
 		t = commonreal(&l, &r);
 		break;
 	case TSHL:
 	case TSHR:
-		if (!(lp & PROPINT) || !(rp & PROPINT))
+		if (!(lp & PROPINT) && !(lp & PROPINT128) || !(rp & PROPINT))
 			error(loc, "operands to '%s' operator must be integer", tokenstr(op));
 		l = exprpromote(l);
 		r = exprpromote(r);
@@ -1401,10 +1424,14 @@ unaryexpr(struct scope *s)
 	case TBNOT:
 		next();
 		e = castexpr(s);
-		if (!(e->type->prop & PROPINT))
+		if (!(e->type->prop & PROPINT) && !(e->type->prop & PROPINT128))
 			error(&tok.loc, "operand of '~' operator must have integer type");
 		e = exprpromote(e);
-		e = mkbinaryexpr(&tok.loc, TXOR, e, mkconstexpr(e->type, -1));
+		if (e->type->kind == TYPEINT128)
+			e = mkbinaryexpr(&tok.loc, TXOR, e,
+				mkconstexpr128(e->type, ~0ull, ~0ull));
+		else
+			e = mkbinaryexpr(&tok.loc, TXOR, e, mkconstexpr(e->type, -1));
 		break;
 	case TLNOT:
 		next();

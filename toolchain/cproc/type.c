@@ -35,6 +35,14 @@ struct type typeulong   = INTTYPE(TYPELONG, 8, false, 0);
 struct type typellong   = INTTYPE(TYPELLONG, 8, true, 0);
 struct type typeullong  = INTTYPE(TYPELLONG, 8, false, 0);
 
+/*
+ * __int128: 16-byte unsigned/signed integer.  PROPINT128 (not PROPINT)
+ * so the 8-byte-or-less integer paths never see it; the backend
+ * represents a value of this type as a 16-byte aggregate.
+ */
+struct type typeint128  = INTTYPE(TYPEINT128, 16, true, PROPINT128);
+struct type typeuint128 = INTTYPE(TYPEINT128, 16, false, PROPINT128);
+
 struct type typefloat   = FLTTYPE(TYPEFLOAT, 4);
 struct type typedouble  = FLTTYPE(TYPEDOUBLE, 8);
 struct type typeldouble = FLTTYPE(TYPELDOUBLE, 16);
@@ -133,6 +141,8 @@ typerank(struct type *t)
 {
 	if (t->kind == TYPEENUM)
 		t = t->base;
+	if (t->kind == TYPEINT128)
+		return 0x501;
 	assert(t->prop & PROPINT);
 	switch (t->kind) {
 	case TYPEBOOL:   return 0;
@@ -173,6 +183,8 @@ typecompatible(struct type *t1, struct type *t2)
 	switch (t1->kind) {
 	case TYPEBITINT:
 		return t1->u.arith.width == t2->u.arith.width && t1->u.arith.issigned == t2->u.arith.issigned;
+	case TYPEINT128:
+		return t1->u.arith.issigned == t2->u.arith.issigned;
 	case TYPEPOINTER:
 		goto derived;
 	case TYPEARRAY:

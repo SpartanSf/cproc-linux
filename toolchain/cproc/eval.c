@@ -93,6 +93,137 @@ f64toi64bits(unsigned long long bits)
 	return mag;
 }
 
+/*
+ * 128-bit constant arithmetic.  Written with two 64-bit words so the
+ * compiler itself stays buildable by cproc (no host __int128 use).
+ */
+struct i128c {
+	unsigned long long lo, hi;
+};
+
+static struct i128c
+get128(struct expr *e)
+{
+	return (struct i128c){e->u.constant.u, e->consthi};
+}
+
+static void
+put128(struct expr *e, struct i128c v)
+{
+	e->u.constant.u = v.lo;
+	e->consthi = v.hi;
+}
+
+static bool
+truth128(struct i128c v)
+{
+	return v.lo | v.hi;
+}
+
+static bool
+consttruth(struct expr *e)
+{
+	return e->type->kind == TYPEINT128 ? truth128(get128(e)) : e->u.constant.u != 0;
+}
+
+static struct i128c
+add128(struct i128c a, struct i128c b)
+{
+	struct i128c r;
+
+	r.lo = a.lo + b.lo;
+	r.hi = a.hi + b.hi + (r.lo < a.lo);
+	return r;
+}
+
+static struct i128c
+sub128(struct i128c a, struct i128c b)
+{
+	struct i128c r;
+
+	r.lo = a.lo - b.lo;
+	r.hi = a.hi - b.hi - (a.lo < b.lo);
+	return r;
+}
+
+static struct i128c
+neg128(struct i128c a)
+{
+	return sub128((struct i128c){0, 0}, a);
+}
+
+static struct i128c
+mul128(struct i128c a, struct i128c b)
+{
+	unsigned long long al = a.lo & 0xffffffffull, ah = a.lo >> 32;
+	unsigned long long bl = b.lo & 0xffffffffull, bh = b.lo >> 32;
+	unsigned long long p0 = a.lo * b.lo;
+	unsigned long long p1 = al * bh;
+	unsigned long long p2 = ah * bl;
+	unsigned long long p3 = ah * bh;
+	unsigned long long mid = (p0 >> 32) + (p1 & 0xffffffffull) + (p2 & 0xffffffffull);
+	struct i128c r;
+
+	r.lo = (p0 & 0xffffffffull) | (mid << 32);
+	r.hi = p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32) +
+	       a.hi * b.lo + a.lo * b.hi;
+	return r;
+}
+
+static struct i128c
+shl128(struct i128c a, unsigned n)
+{
+	struct i128c r;
+
+	if (n >= 128)
+		return (struct i128c){0, 0};
+	if (n == 0)
+		return a;
+	if (n < 64) {
+		r.lo = a.lo << n;
+		r.hi = a.hi << n | a.lo >> (64 - n);
+	} else {
+		r.lo = 0;
+		r.hi = a.lo << (n - 64);
+	}
+	return r;
+}
+
+static struct i128c
+shr128(struct i128c a, unsigned n, bool sign)
+{
+	struct i128c r;
+
+	if (n >= 128)
+		return sign && (long long)a.hi < 0 ? (struct i128c){~0ull, ~0ull} : (struct i128c){0, 0};
+	if (n == 0)
+		return a;
+	if (n < 64) {
+		r.lo = a.lo >> n | a.hi << (64 - n);
+		r.hi = sign ? (unsigned long long)((long long)a.hi >> n) : a.hi >> n;
+	} else {
+		r.lo = sign ? (unsigned long long)((long long)a.hi >> (n - 64)) : a.hi >> (n - 64);
+		r.hi = sign ? (unsigned long long)((long long)a.hi >> 63) : 0;
+	}
+	return r;
+}
+
+static int
+cmp128(struct i128c a, struct i128c b, bool sign)
+{
+	unsigned long long ah = a.hi, bh = b.hi;
+
+	if (sign) {
+		ah ^= 1ull << 63;
+		bh ^= 1ull << 63;
+	}
+	if (ah != bh)
+		return ah < bh ? -1 : 1;
+	if (a.lo != b.lo)
+		return a.lo < b.lo ? -1 : 1;
+	return 0;
+}
+
 static void
 cast(struct expr *expr)
 {
@@ -119,6 +250,12 @@ static void
 unary(struct expr *expr, enum tokenkind op, struct expr *l)
 {
 	expr->kind = EXPRCONST;
+	if (l->type->kind == TYPEINT128) {
+		switch (op) {
+		case TSUB: put128(expr, neg128(get128(l))); return;
+		default: fatal("internal error; unknown unary expression");
+		}
+	}
 	if (l->type->prop & PROPFLOAT)
 		op |= F;
 	switch (op) {
@@ -139,7 +276,41 @@ unary(struct expr *expr, enum tokenkind op, struct expr *l)
 static void
 binary(struct expr *expr, enum tokenkind op, struct expr *l, struct expr *r)
 {
+	struct i128c a, b, v;
+	bool sign;
+	unsigned long long n;
+
 	expr->kind = EXPRCONST;
+	if (l->type->kind == TYPEINT128) {
+		a = get128(l);
+		b = get128(r);
+		sign = l->type->u.arith.issigned;
+		switch (op) {
+		case TADD: v = add128(a, b); break;
+		case TSUB: v = sub128(a, b); break;
+		case TMUL: v = mul128(a, b); break;
+		case TBAND: v = (struct i128c){a.lo & b.lo, a.hi & b.hi}; break;
+		case TBOR:  v = (struct i128c){a.lo | b.lo, a.hi | b.hi}; break;
+		case TXOR:  v = (struct i128c){a.lo ^ b.lo, a.hi ^ b.hi}; break;
+		case TSHL: v = shl128(a, (unsigned)r->u.constant.u); break;
+		case TSHR: v = shr128(a, (unsigned)r->u.constant.u, sign); break;
+		case TLESS:    expr->u.constant.u = cmp128(a, b, sign) < 0; goto boolresult;
+		case TGREATER: expr->u.constant.u = cmp128(a, b, sign) > 0; goto boolresult;
+		case TLEQ:     expr->u.constant.u = cmp128(a, b, sign) <= 0; goto boolresult;
+		case TGEQ:     expr->u.constant.u = cmp128(a, b, sign) >= 0; goto boolresult;
+		case TEQL:     expr->u.constant.u = cmp128(a, b, sign) == 0; goto boolresult;
+		case TNEQ:     expr->u.constant.u = cmp128(a, b, sign) != 0; goto boolresult;
+		default:
+			fatal("internal error; unimplemented 128-bit constant operation");
+		}
+		put128(expr, v);
+		cast(expr);
+		return;
+	boolresult:
+		expr->consthi = 0;
+		cast(expr);
+		return;
+	}
 	if (l->type->prop & PROPFLOAT)
 		op |= F;
 	else if (l->type->prop & PROPINT && l->type->u.arith.issigned)
@@ -347,7 +518,28 @@ eval(struct expr *expr)
 		l = eval(expr->base);
 		if (l->kind == EXPRCONST) {
 			expr->kind = EXPRCONST;
-			if (l->type->prop & PROPINT && t->prop & PROPFLOAT) {
+			if (t->kind == TYPEINT128) {
+				if (l->type->kind == TYPEINT128) {
+					put128(expr, get128(l));
+				} else if (l->type->prop & PROPFLOAT) {
+					error(&tok.loc, "conversion of a floating-point constant to __int128 is not supported");
+				} else {
+					/* integer or pointer constant: widen, sign-extending
+					 * when the source type is signed and negative */
+					unsigned long long lo = l->u.constant.u, hi = 0;
+
+					if ((l->type->prop & PROPINT) && l->type->u.arith.issigned &&
+					    (long long)lo < 0)
+						hi = ~0ull;
+					put128(expr, (struct i128c){lo, hi});
+				}
+			} else if (l->type->kind == TYPEINT128) {
+				if (t->prop & PROPFLOAT) {
+					error(&tok.loc, "conversion of an __int128 constant to floating point is not supported");
+				}
+				expr->u.constant.u = l->u.constant.u;
+				expr->consthi = 0;
+			} else if (l->type->prop & PROPINT && t->prop & PROPFLOAT) {
 #ifndef ZEHNIX_NO_FLOAT
 				if (l->type->u.arith.issigned)
 					expr->u.constant.f = l->u.constant.i;
@@ -587,33 +779,38 @@ eval(struct expr *expr)
 		case TLOR:
 		case TLAND:
 			if (l->kind == EXPRCONST && r->kind == EXPRCONST) {
-				unsigned long long lv = l->u.constant.u != 0;
-				unsigned long long rv = r->u.constant.u != 0;
+				unsigned long long lv = consttruth(l);
+				unsigned long long rv = consttruth(r);
 				expr->kind = EXPRCONST;
 				expr->u.constant.u = expr->op == TLAND ? (lv && rv) : (lv || rv);
+				expr->consthi = 0;
 				cast(expr);
 				break;
 			}
-			if (evalcodegen && expr->op == TLOR && l->kind == EXPRCONST && l->u.constant.u != 0) {
+			if (evalcodegen && expr->op == TLOR && l->kind == EXPRCONST && consttruth(l)) {
 				expr->kind = EXPRCONST;
 				expr->u.constant.u = 1;
+				expr->consthi = 0;
 				cast(expr);
 				break;
 			}
-			if (evalcodegen && expr->op == TLAND && l->kind == EXPRCONST && l->u.constant.u == 0) {
+			if (evalcodegen && expr->op == TLAND && l->kind == EXPRCONST && !consttruth(l)) {
 				expr->kind = EXPRCONST;
 				expr->u.constant.u = 0;
+				expr->consthi = 0;
 				cast(expr);
 				break;
 			}
 			if (evalcodegen && r->kind == EXPRCONST) {
-				if (expr->op == TLAND && r->u.constant.u == 0 && exprpure(l)) {
+				if (expr->op == TLAND && !consttruth(r) && exprpure(l)) {
 					expr->kind = EXPRCONST;
 					expr->u.constant.u = 0;
+					expr->consthi = 0;
 					cast(expr);
-				} else if (expr->op == TLOR && r->u.constant.u != 0 && exprpure(l)) {
+				} else if (expr->op == TLOR && consttruth(r) && exprpure(l)) {
 					expr->kind = EXPRCONST;
 					expr->u.constant.u = 1;
+					expr->consthi = 0;
 					cast(expr);
 				}
 			}

@@ -1,0 +1,40 @@
+export data $one = align 16 { l 1, l 0, }
+export data $signedinit = align 16 { l 18446744073709551615, l 18446744073709551615, }
+export data $big = align 16 { l 2, l 1, }
+export data $shifted = align 16 { l 0, l 68719476736, }
+section ".rodata" "a"
+data $table = align 16 { l 0, l 0, l 1, l 0, l 18446744073709551615, l 9223372036854775808, }
+type :uint128.1 = align 16 { l, l }
+export
+function :uint128.1 $fromconst() {
+@start.1
+	%.1 =l alloc16 16
+@body.2
+	storel 7, %.1
+	%.2 =l add %.1, 8
+	storel 68719476736, %.2
+	ret %.1
+}
+export
+function l $consthi() {
+@start.3
+@body.4
+	ret 1234605616436508552
+}
+export
+function w $constcmp() {
+@start.5
+@body.6
+	ret 1
+}
+export
+function :uint128.1 $constops() {
+@start.7
+	%.3 =l alloc16 16
+@body.8
+	storel 15, %.3
+	%.4 =l add %.3, 8
+	storel 13, %.4
+	ret %.3
+}
+export data $zero = align 16 { z 16 }

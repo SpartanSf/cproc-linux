@@ -21,12 +21,12 @@ corresponding kernel build/boot re-verified.
 
 ## Linux 6.12.122 (`kernel-6.12-cproc.patch`)
 
-4 files remain: `include/linux/types.h`, `arch/x86/include/asm/cpufeature.h`,
+3 files remain: `arch/x86/include/asm/cpufeature.h`,
 `arch/x86/include/asm/asm.h`, `arch/x86/include/asm/nospec-branch.h`.
 
 | Hunk | What it worked around | Class | Status |
 |---|---|---|---|
-| `include/linux/types.h` - `u128` struct fallback | no `__int128`/`__SIZEOF_INT128__` | (b)+(d) | kept, see `toolchain/cproc/doc/int128.md` |
+| `include/linux/types.h` - `u128` struct fallback | no `__int128`/`__SIZEOF_INT128__` | (a) | **retired**: cproc implements `__int128`/`unsigned __int128` and defines `__SIZEOF_INT128__=16`; both kernels compile `lib/math/div64.c`, `cmpxchg_64.h`, `percpu.h` and `include/linux/math64.h` on the native 128-bit paths. See `toolchain/cproc/doc/int128.md` |
 | `arch/x86/include/asm/bug.h` - inline `__auto_type __flags` into `_BUG_FLAGS` | asm `"i"` operand did not fold a constant-initialised local | (a) | **retired**: cproc folds locals with constant initialisers (verified with `tests/asm_imm_const.c`) |
 | `arch/x86/kernel/vmlinux.lds.S` - 3 sections emitted unconditionally | alternative.c passes section boundary symbols to no-op stubs; GCC's IPA drops the arguments | (c) | **retired**: QBE elides arguments of parameters the callee never reads (see `toolchain/qbe/inline.c:deadarg`) |
 | `arch/x86/kernel/fpu/regset.c` - compile the IA32 converters even without `CONFIG_IA32_EMULATION` | `save_fsave_header()` (static inline, reachable) references `convert_from_fxsr()`; GCC proves the call dead after inlining both `use_fxsr()` uses | (c) | **retired**: QBE folds `x &= 0` style identities, propagates the constant through `copy`/single-valued `phi`, folds constant `jnz`, prunes the dead block, and inlines the large single-call-site helper (`__fpu_restore_sig`) so the unreferenced body and its `convert_from_fxsr`/`convert_to_fxsr` references disappear. `tests/dead_branch_fold.c`, `tests/inline_once.c` |
@@ -37,7 +37,7 @@ corresponding kernel build/boot re-verified.
 
 ## Linux 7.4-rc7 (`kernel-7.4-cproc.patch`)
 
-4 files remain: `include/linux/types.h`, `arch/x86/include/asm/nospec-branch.h`,
+3 files remain: `arch/x86/include/asm/nospec-branch.h`,
 `arch/x86/include/asm/cpufeature.h`, `arch/x86/include/asm/asm.h`.
 
 | Hunk | What it worked around | Class | Status |
@@ -45,7 +45,7 @@ corresponding kernel build/boot re-verified.
 | `include/linux/unroll.h` - `__pick_unrolled` empty | `_Pragma` operator unimplemented in cpp | (a) | **retired**: cpp and cproc's own preprocessor evaluate `_Pragma` (see `tests/pragma_operator.c`) |
 | `include/linux/compiler-gcc.h` - `__diag(s)` empty | `_Pragma(__diag_str(...))` | (a) | **retired**, same fix |
 | `include/linux/moduleparam.h` - skip `MODULE_INFO` embedded-NUL assertion | `__builtin_strlen("literal")` not folded in a static assertion | (a) | **retired**: `eval.c` folds `__builtin_strlen` of a literal up to the first NUL (see `tests/builtin_strlen.c`) |
-| `include/linux/types.h` - `u128` struct fallback | no `__int128` | (b)+(d) | kept |
+| `include/linux/types.h` - `u128` struct fallback | no `__int128` | (a) | **retired**: cproc implements `__int128`/`__SIZEOF_INT128__=16`, see 6.12 above and `toolchain/cproc/doc/int128.md` |
 | `arch/x86/include/asm/bug.h` - `__WARN_FLAGS`/`__WARN_print_arg` inline the flag word | asm `"i"` operand from a constant-initialised local | (a) | **retired** |
 | `arch/x86/kernel/vmlinux.lds.S` - 3 sections | as 6.12 | (c) | **retired** |
 | `lib/crypto/sha256.c` - use the generic path | the replacement `as` rejected the x86 SIMD `.S` files (`unsupported SSE instruction 'punpckldq'`) | (a) | **retired**: `as` encodes the SSE2/SSSE3/SSE4.1, SHA-NI, BMI2 and AVX/AVX2/AVX-512VL forms the primitives use (see below) |
@@ -162,8 +162,10 @@ operands (`k1..k7`) and EVEX disp8*N compression.
 
 ## Remaining work, in order of value
 
-1. **`__int128`** - see `toolchain/cproc/doc/int128.md`; retires the
-   `types.h` hunk in both trees.
+1. ~~**`__int128`**~~ - done: see `toolchain/cproc/doc/int128.md`; the
+   `types.h` hunk is retired in both trees.  Remaining gaps (128-bit
+   division/modulo, signed 128-bit `_BitInt`-style edge cases, float
+   conversions, varargs) are listed there; none is used by the kernels.
 2. **Deferred function emission** (two-pass front end) so `__always_inline`
    calls that appear before the definition can be expanded; that is the
    precondition for retiring the three asm-immediate hunks, see

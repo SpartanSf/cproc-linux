@@ -1,6 +1,6 @@
 # Architecture
 
-Cproc-Linux 0.3.3 is a fork and integration around
+Cproc-Linux 0.3.4 is a fork and integration around
 [cproc](https://git.sr.ht/~mcf/cproc) and [QBE](https://c9x.me/compile/),
 with a standalone preprocessor, x86_64/ELF binutils replacements, and a
 GCC-free path for building an x86_64 Linux kernel (both target C and native
@@ -63,7 +63,7 @@ Because the host configuration is generated at build time, the driver and
 `-dM -E`, and `-print-file-name=` queries without executing host GCC.
 `-dumpmachine` reports `x86_64-linux-gnu`, `-dumpversion` reports `5.1.0`
 for Kbuild's GCC probe, and the wrapper identity is
-`cproc-linux 0.3.3 (x86_64-linux-gnu) [cproc + QBE]`.
+`cproc-linux 0.3.4 (x86_64-linux-gnu) [cproc + QBE]`.
 
 ## Components
 
@@ -113,6 +113,8 @@ Highlights relevant to the kernel build:
   cleanup attributes, packed/transparent-union/flexible-array-member
   handling, C23 attributes and keyword spellings, overflow builtins, and
   various GNU attributes;
+- native `__int128` (16-byte two-word value model, arithmetic, shifts,
+  comparisons, SysV register ABI; division/float conversions unsupported);
 - inline asm lowering shared with QBE through `x86asm.h`, including
   kernel-oriented ops, barriers, raw top-level asm, BUG metadata, and
   usercopy/put-user patterns;
@@ -215,7 +217,7 @@ with `PATH` prepended by `build/binutils/path/` and `CPROC_AS` set to
   `CPROC_FALLBACK=1` is explicitly set. `tools/build-kernel.sh` sets
   `CPROC_GCC=/bin/false` by default and does not enable fallback, so
   compiler probes and fallback paths cannot silently call GCC. The
-  reported 0.3.3 verification additionally used failing fake
+  reported 0.3.4 verification additionally used failing fake
   `gcc`/`cc`/`g++`/`clang` wrappers on `PATH` and `CPROC_FALLBACK=1` with a
   record file to prove zero fallbacks.
 - **Kconfig compatibility.** `configs/boot-cproc.config` and
@@ -284,9 +286,9 @@ contains three captured x86_64 6.12.122 kernel configurations:
   configuration.
 
 `tools/verify-kernel.sh` applies the 6.12.122 compatibility patch
-(`tools/patches/kernel-6.12-cproc.patch`, 4 files) and
+(`tools/patches/kernel-6.12-cproc.patch`, 3 files) and
 `tools/verify-kernel-7.4.sh` downloads Linux 7.4-rc7, applies
-`tools/patches/kernel-7.4-cproc.patch` (4 files), runs `olddefconfig`,
+`tools/patches/kernel-7.4-cproc.patch` (3 files), runs `olddefconfig`,
 builds `bzImage`, and boots it. The 6.12.122 manual path remains available through
 `tools/build-kernel.sh`.
 

@@ -63,7 +63,7 @@ for name in driver_config driver_basic attr_align asm_thunk attr_parse \
          stmt_expr_sideeffect string_var strtod switch_ranges \
          volatile_sideeffect barrier foldload shiftzero \
          pragma_operator builtin_strlen asm_imm_const empty_inner_init \
-         local_align64 dead_argument dead_branch_fold inline_once; do
+         local_align64 dead_argument dead_branch_fold inline_once int128; do
 	if compile_with "$CPROC" "$name"; then
 		linkrun "$name" "$TMP/$name.o" || true
 	else
