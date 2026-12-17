@@ -449,6 +449,44 @@ eval(struct expr *expr)
 			}
 			return expr;
 		}
+		/*
+		 * __builtin_strlen("literal") folds to the length up to the
+		 * first NUL.  Besides being an obvious optimisation this is
+		 * needed for static assertions on string literals such as the
+		 * kernel's MODULE_INFO embedded-NUL check, which GCC also
+		 * folds.
+		 */
+		if (expr->u.builtin.kind == BUILTINSTRLEN) {
+			struct expr *a = expr->u.builtin.arg[0];
+			struct stringlit *sa = NULL;
+
+			if (a && a->kind == EXPRUNARY && a->op == TBAND &&
+			    a->base && a->base->kind == EXPRSTRING) {
+				sa = &a->base->u.string;
+			} else if (a && a->kind == EXPRSTRING) {
+				sa = &a->u.string;
+			} else if (a) {
+				struct expr *ea = eval(a);
+
+				if (ea->kind == EXPRUNARY && ea->op == TBAND &&
+				    ea->base && ea->base->kind == EXPRSTRING)
+					sa = &ea->base->u.string;
+				else if (ea->kind == EXPRSTRING)
+					sa = &ea->u.string;
+			}
+			if (sa) {
+				const unsigned char *p = sa->data;
+				size_t n = 0;
+
+				while (n < sa->size && p[n])
+					n++;
+				expr->kind = EXPRCONST;
+				expr->u.constant.u = n;
+				cast(expr);
+				break;
+			}
+			return expr;
+		}
 		switch (expr->u.builtin.kind) {
 		case BUILTINBSWAP16: case BUILTINBSWAP32: case BUILTINBSWAP64:
 		case BUILTINCLZ: case BUILTINCLZL: case BUILTINCLZLL:

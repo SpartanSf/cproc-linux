@@ -1,0 +1,115 @@
+Kernel-side compatibility hunks still required to build Linux 6.12.122 with
+the Cproc-Linux cproc/QBE toolchain.  Applied by tools/verify-kernel.sh.
+
+Per-hunk classification and the reason each one is still here are in
+tools/patches/kernel-hunks-audit.md; the __int128 plan is in
+toolchain/cproc/doc/int128.md.
+
+--- a/include/linux/types.h
++++ b/include/linux/types.h
+@@ -13,6 +13,8 @@
+ #ifdef __SIZEOF_INT128__
+ typedef __s128 s128;
+ typedef __u128 u128;
++#else
++typedef struct { __u64 low, high; } __aligned(16) u128;
+ #endif
+ 
+ typedef u32 __kernel_dev_t;
+--- a/arch/x86/include/asm/cpufeature.h
++++ b/arch/x86/include/asm/cpufeature.h
+@@ -175,6 +175,12 @@
+  */
+ static __always_inline bool _static_cpu_has(u16 bit)
+ {
++#ifdef __cproc__
++	/* cproc cannot fold a function parameter into an asm immediate
++	 * inside an out-of-line __always_inline body.  The runtime check is
++	 * equivalent, only without the alternatives static patching. */
++	return boot_cpu_has(bit);
++#else
+ 	asm goto(ALTERNATIVE_TERNARY("jmp 6f", %c[feature], "", "jmp %l[t_no]")
+ 		".pushsection .altinstr_aux,\"ax\"\n"
+ 		"6:\n"
+@@ -190,6 +196,7 @@
+ 	return true;
+ t_no:
+ 	return false;
++#endif
+ }
+ 
+ #define static_cpu_has(bit)					\
+--- a/arch/x86/include/asm/asm.h
++++ b/arch/x86/include/asm/asm.h
+@@ -117,9 +117,14 @@
+ #ifndef __pic__
+ static __always_inline __pure void *rip_rel_ptr(void *p)
+ {
++#ifdef __cproc__
++	/* qbe's kernel cmodel already emits RIP-relative symbol addresses. */
++	return p;
++#else
+ 	asm("leaq %c1(%%rip), %0" : "=r"(p) : "i"(p));
+ 
+ 	return p;
++#endif
+ }
+ #define RIP_REL_REF(var)	(*(typeof(&(var)))rip_rel_ptr(&(var)))
+ #else
+--- a/arch/x86/include/asm/nospec-branch.h
++++ b/arch/x86/include/asm/nospec-branch.h
+@@ -595,6 +595,21 @@
+ 	SPEC_STORE_BYPASS_SECCOMP,
+ };
+ 
++#ifdef __cproc__
++/* cproc cannot fold a function parameter into an asm immediate inside an
++ * __always_inline body; expand at call sites where feature is constant. */
++#define alternative_msr_write(msr, val, feature)			\
++do {									\
++	unsigned int __msr = (msr);					\
++	u64 __val = (val);						\
++	asm volatile(ALTERNATIVE("", "wrmsr", %c[feat])			\
++		: : "c" (__msr),					\
++		    "a" ((u32)__val),					\
++		    "d" ((u32)(__val >> 32)),				\
++		    [feat] "i" (feature)				\
++		: "memory");						\
++} while (0)
++#else
+ static __always_inline
+ void alternative_msr_write(unsigned int msr, u64 val, unsigned int feature)
+ {
+@@ -605,6 +620,7 @@
+ 		    [feature] "i" (feature)
+ 		: "memory");
+ }
++#endif
+ 
+ extern u64 x86_pred_cmd;
+ 
+--- a/arch/x86/kernel/fpu/regset.c
++++ b/arch/x86/kernel/fpu/regset.c
+@@ -256,7 +256,7 @@
+ }
+ #endif /* CONFIG_X86_USER_SHADOW_STACK */
+ 
+-#if defined CONFIG_X86_32 || defined CONFIG_IA32_EMULATION
++#if defined CONFIG_X86_32 || defined CONFIG_IA32_EMULATION || defined __cproc__
+ 
+ /*
+  * FPU tag word conversions.
+--- a/include/linux/seqlock.h
++++ b/include/linux/seqlock.h
+@@ -1209,7 +1209,11 @@
+ 		spin_unlock_irqrestore(sst->lock_irqsave, sst->data);
+ }
+ 
++#ifdef __cproc__
++static inline void __scoped_seqlock_invalid_target(void) { }
++#else
+ extern void __scoped_seqlock_invalid_target(void);
++#endif
+ 
+ #if (defined(CONFIG_CC_IS_GCC) && CONFIG_GCC_VERSION < 90000) || \
+ 	defined(CONFIG_KASAN) || defined(CONFIG_UBSAN_ALIGNMENT)

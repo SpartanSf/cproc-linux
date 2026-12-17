@@ -215,6 +215,19 @@ struct decl {
 			/* alignment of object storage (may be stricter than type requires) */
 			int align;
 			enum storageduration storage;
+			/*
+			 * cproc-linux: automatic scalar objects whose initializer
+			 * is an integer/pointer constant.  Used to satisfy asm "i"
+			 * immediate operands that GCC folds after inlining (the
+			 * kernel relies on this for WARN flag words).  A read is
+			 * only folded while the object has never been assigned or
+			 * has had its address taken; asmimmcheck() verifies that
+			 * at the end of the function.
+			 */
+			bool constinit_valid;
+			bool modified;
+			bool addrtaken;
+			unsigned long long constinit;
 		} obj;
 		struct {
 			/* the function might have an "inline definition" (C11 6.7.4p7) */
@@ -498,6 +511,7 @@ struct type *stringconcat(struct stringlit *, bool);
 struct expr *mkexpr(enum exprkind, struct type *, struct expr *);
 struct expr *expr(struct scope *);
 struct expr *assignexpr(struct scope *);
+void markobjmodified(struct expr *);
 struct expr *condexpr(struct scope *);
 unsigned long long intconstexpr(struct scope *, bool);
 void delexpr(struct expr *);
@@ -580,6 +594,7 @@ struct gotolabel *funcgoto(struct func *, char *);
 void funcswitch(struct func *, struct value *, struct switchcases *, struct block *);
 void funcprealloc(struct func *, struct decl *);
 void funcinit(struct func *, struct decl *, struct init *, bool);
+void asmimmcheck(struct func *);
 void funcasm(struct func *, const char *, struct asmoperand *, size_t, size_t,
              char **, size_t, struct asmlabel *, size_t, bool, bool);
 struct func *mkstmtfunc(struct func *);

@@ -1511,6 +1511,12 @@ decl(struct scope *s, struct func *f)
 				f = mkfunc(d, name, t, s);
 				curfunc = f;
 				stmt(f, s);
+				/* cproc-linux: reject asm "i" operands that were
+				 * folded from a local that the body later mutates.
+				 * Runs while curfunc is still set so that the
+				 * diagnostic is attached to this body (and dropped
+				 * with an unused inline-only definition). */
+				asmimmcheck(f);
 				curfunc = NULL;
 				if (d->u.func.isnoreturn)
 					funchlt(f);

@@ -22,7 +22,7 @@ main(int argc, char *argv[])
 	argv0 = progname(argv[0], "cproc-qbe");
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--version") == 0) {
-			puts("cproc-qbe (Cproc-Linux) 0.3.0");
+			puts("cproc-qbe (Cproc-Linux) 0.3.1");
 			return 0;
 		}
 	}

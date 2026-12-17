@@ -1,0 +1,10 @@
+export
+function w $f(w %.1) {
+@start.1
+	%.2 =l alloc4 4
+	storew %.1, %.2
+@body.2
+	%.3 =w loadw %.2
+	%.4 =w add %.3, 1
+	ret %.4
+}

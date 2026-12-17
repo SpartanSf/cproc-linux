@@ -59,7 +59,7 @@ its licensing terms before redistributing those files independently.
   bundled)
 - Source: <https://busybox.net/>
 - License: GPL-2.0; see the BusyBox source tree's `LICENSE` file
-- Local compatibility patch: `tools/patches/busybox-cproc.patch`
+- Local compatibility patch: none (built from unmodified 1.37.0 sources)
 
 ## Linux kernel source and configuration files
 

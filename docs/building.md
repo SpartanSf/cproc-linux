@@ -5,7 +5,7 @@ the self-test suite, a separate Linux kernel tree with the GCC-free path,
 the cproc-built musl and BusyBox userland, the bootable initramfs, and the
 QEMU boot tests.
 
-The host machine in 0.3.0 is expected to be an x86_64 Linux system. Host
+The host machine in 0.3.1 is expected to be an x86_64 Linux system. Host
 tooling writes only into `build/` and the generated `tools/cc-cproc`
 binary; these are ignored by Git.
 
@@ -47,7 +47,7 @@ Optional for QBE's non-native test targets:
 
 - cross compilers and `qemu-aarch64` / `qemu-riscv64` for arm64/rv64 test
   runs. Those targets are not validated for the Cproc-Linux kernel path
-  in 0.3.0.
+  in 0.3.1.
 
 ## Build the host toolchain
 
@@ -130,7 +130,7 @@ Kbuild/Kconfig version checks work.
 ./tests/self-test.sh
 ```
 
-Expected result on the 0.3.0 baseline: `self-test: 96 passed, 0 failed`.
+Expected result on the 0.3.1 baseline: `self-test: 103 passed, 0 failed`.
 The suite needs the host `gcc` (or `CC=<compiler>`) for linking test
 binaries and for the explicit fallback-path checks; `CPROC`, `CPP`, and
 `DRIVER` can override the tested binaries. See [testing.md](testing.md)
@@ -157,7 +157,7 @@ cp configs/boot-cproc.config /path/to/linux-tree/.config
 ```
 
 The verifiers apply the compatibility patches that cproc still needs
-(8 files for 6.12.122, 16 files for 7.4-rc7) and use failing fake
+(6 files for 6.12.122, 9 files for 7.4-rc7) and use failing fake
 `gcc`/`cc`/`g++`/`clang` wrappers plus per-file compile records to prove
 there is no GCC fallback. The manual commands do not apply those patches;
 use the verifiers for the validated configurations.
@@ -214,9 +214,9 @@ After the toolchain and binutils are built:
 - `tools/musl-cc` compiles and statically links a C file against that
   musl. It uses the shared cproc/QBE pipeline and host GNU `ld` for the
   final static link; it does not invoke GCC/Clang for C compilation.
-- `tools/build-busybox.sh` downloads BusyBox 1.37.0, applies
-  `tools/patches/busybox-cproc.patch`, builds out-of-tree with
-  `tools/busybox-cproc.config`, and stages `build/busybox/{busybox,root}`.
+- `tools/build-busybox.sh` downloads BusyBox 1.37.0, builds it out-of-tree
+  from unmodified sources with `tools/busybox-cproc.config`, and stages
+  `build/busybox/{busybox,root}`.
 - `tools/build-system.sh` copies the BusyBox root, adds a `/init` script,
   compiles `tools/system/exitqemu.c` with `tools/musl-cc`, and writes
   `build/system/initramfs.cpio`.

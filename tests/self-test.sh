@@ -61,13 +61,28 @@ done
 for name in driver_config driver_basic attr_align asm_thunk attr_parse \
          float_ieee frame_addr prefetch ranges_designators \
          stmt_expr_sideeffect string_var strtod switch_ranges \
-         volatile_sideeffect barrier foldload shiftzero; do
+         volatile_sideeffect barrier foldload shiftzero \
+         pragma_operator builtin_strlen asm_imm_const empty_inner_init \
+         local_align64 dead_argument; do
 	if compile_with "$CPROC" "$name"; then
 		linkrun "$name" "$TMP/$name.o" || true
 	else
 		note_fail "$name: compile"
 	fi
 done
+
+# asm "i" operands folded from a local must be rejected when the object is
+# assigned in the same function (the value is then not a constant).
+if "$CPROC" -c -o "$TMP/asm_imm_modified.o" \
+   "$ROOT/tests/asm_imm_modified.c" >"$TMP/asm_imm_modified.log" 2>&1; then
+	note_fail "asm_imm_modified: compile should have failed"
+else
+	if grep -q "asm immediate operand 'flags'" "$TMP/asm_imm_modified.log"; then
+		note_pass "asm_imm_modified rejected"
+	else
+		note_fail "asm_imm_modified: wrong diagnostic"
+	fi
+fi
 
 # Freestanding smoke test: no libc, inline asm syscalls.
 if compile freestanding; then

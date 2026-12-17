@@ -37,5 +37,8 @@ A few integration adjustments were made beyond a literal apply:
 | `busybox-cpp-rescan.patch` | `toolchain/cpp/cpp.c` (do not pre-expand macro arguments before substitution/rescan; preserve `m->expanding` across `append_expansion`; reconciled with the token-boundary and `##` paste fixes) |
 | `busybox-cproc-rodata.patch` | `toolchain/cproc/qbe.c` (string literals emitted into non-mergeable `.rodata` instead of `.rodata.str1.1` so GNU ld preserves bytes after embedded NULs) |
 
-`tools/patches/busybox-cproc.patch` remains an active BusyBox source patch
-consumed by `tools/build-busybox.sh`.
+BusyBox now builds from unmodified sources: `_Pragma` support in
+`toolchain/cpp` retired the former `busybox-cproc.patch`. The kernel
+compatibility patches live alongside this directory in
+`tools/patches/kernel-*.patch`, with a hunk-by-hunk audit in
+`tools/patches/kernel-hunks-audit.md`.

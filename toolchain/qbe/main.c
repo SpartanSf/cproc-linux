@@ -715,7 +715,7 @@ main(int ac, char *av[])
 
 		for (i = 1; i < ac; i++) {
 			if (strcmp(av[i], "--version") == 0) {
-				puts("qbe (Cproc-Linux) 0.3.0");
+				puts("qbe (Cproc-Linux) 0.3.1");
 				return 0;
 			}
 		}

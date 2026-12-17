@@ -2287,12 +2287,14 @@ funcinit(struct func *func, struct decl *d, struct init *init, bool hasinit)
 	size_t i, w;
 	int dv = (d->qual & QUALVOLATILE) || type_has_volatile(d->type);
 	enum typequal dstq = dv ? QUALVOLATILE : QUALNONE;
+	bool hasnext;
 
 	if (!d->value)
 		funcalloc(func, d);
 	if (!hasinit)
 		return;
 	for (; init; init = init->next) {
+		hasnext = init->next != NULL;
 		zero(func, d->value, d->type->align, offset, init->start, dv);
 		dst.bits = init->bits;
 		if (init->expr->kind == EXPRSTRING) {
@@ -2318,6 +2320,29 @@ funcinit(struct func *func, struct decl *d, struct init *init, bool hasinit)
 			*/
 			if (init->start > 0)
 				dst.addr = funcinst(func, IADD, ptrclass, dst.addr, mkintconst(init->start));
+			/*
+			 * cproc-linux: remember a scalar object initialised with
+			 * a constant.  asm "i" operands may then use the value,
+			 * matching GCC's constant propagation into asm operands
+			 * (which the kernel depends on for WARN flag words that
+			 * GCC folds through a local __flags variable).
+			 */
+			if (!hasnext && !dv && d->u.obj.storage == SDAUTO &&
+			    !d->u.obj.constinit_valid && d->type->size > 0 &&
+			    d->type->size <= 8 &&
+			    ((d->type->prop & PROPINT) ||
+			     d->type->kind == TYPEPOINTER) &&
+			    init->start == 0 && init->end == d->type->size &&
+			    !init->bits.before && !init->bits.after) {
+				struct expr *ce = eval(init->expr);
+
+				if (ce->kind == EXPRCONST &&
+				    ((ce->type->prop & PROPINT) ||
+				     ce->type->kind == TYPEPOINTER)) {
+					d->u.obj.constinit_valid = true;
+					d->u.obj.constinit = ce->u.constant.u;
+				}
+			}
 			src = funcexpr(func, init->expr);
 			funcstore(func, init->expr->type, dstq, dst, src,
 			          init->expr->qual);
@@ -3181,10 +3206,76 @@ sbprintf(struct asbuf *b, const char *fmt, ...)
 	sbputn(b, tmp, n);
 }
 
+/* location of the asm statement currently being lowered (see asmerr) */
+static struct location asmloc;
+
 struct asmimm {
 	char *sym;
 	long long off;
 };
+
+/*
+ * cproc-linux: objects whose constant initializer satisfied an asm "i"
+ * operand.  The value is only valid if the object is never assigned and its
+ * address is never taken anywhere in the function, which is verified at the
+ * end of the function body (asmimmcheck) once the whole body has been seen.
+ * A violating body gets a deferred assembler .error directive, which is only
+ * emitted together with the function (so unused discarded inline bodies stay
+ * silent, like an asm error).
+ */
+struct asmimmuse {
+	struct decl *decl;
+	struct location loc;
+};
+
+static struct asmimmuse *asmimmuses;
+static size_t nasmimmuses, casmimmuses;
+
+static void
+asmimmnote(struct decl *d, struct location loc)
+{
+	if (nasmimmuses == casmimmuses) {
+		casmimmuses = casmimmuses ? casmimmuses * 2 : 16;
+		asmimmuses = xreallocarray(asmimmuses, casmimmuses,
+		                           sizeof(*asmimmuses));
+	}
+	asmimmuses[nasmimmuses].decl = d;
+	asmimmuses[nasmimmuses].loc = loc;
+	nasmimmuses++;
+}
+
+void
+asmimmcheck(struct func *f)
+{
+	size_t i;
+
+	(void)f;
+	for (i = 0; i < nasmimmuses; i++) {
+		struct decl *d = asmimmuses[i].decl;
+		struct asbuf eb = {0};
+		char msg[256];
+		const char *file = asmimmuses[i].loc.file ? asmimmuses[i].loc.file : "<input>";
+		const char *q;
+
+		if (!d->u.obj.modified && !d->u.obj.addrtaken)
+			continue;
+		snprintf(msg, sizeof msg,
+		         "%s:%zu: error: asm immediate operand '%s' is not a "
+		         "constant expression (variable is %s)",
+		         file, asmimmuses[i].loc.line, d->name,
+		         d->u.obj.modified ? "assigned in this function"
+		                           : "address taken in this function");
+		sbputs(&eb, ".pushsection .text,\"ax\",@progbits\n\t.error \"");
+		for (q = msg; *q; q++) {
+			if (*q == '"' || *q == '\\')
+				sbputn(&eb, "\\", 1);
+			sbputn(&eb, q, 1);
+		}
+		sbputs(&eb, "\"\n\t.popsection\n");
+		emitrawasm(eb.s, eb.len);
+	}
+	nasmimmuses = 0;
+}
 
 enum asmkind {
 	ASM_REG,
@@ -3264,6 +3355,37 @@ asmimm_resolve(struct expr *e, struct asmimm *out)
 		return false;
 	case EXPRIDENT:
 		d = e->u.ident.decl;
+		if (d->kind == DECLOBJECT && d->u.obj.storage != SDAUTO &&
+		    d->u.obj.constinit_valid &&
+		    !(d->qual & QUALVOLATILE) &&
+		    !(d->type->qual & QUALVOLATILE)) {
+			/* const object with a constant initializer: the value
+			 * can never change, so use it instead of the symbol. */
+			out->sym = NULL;
+			out->off = (long long)d->u.obj.constinit;
+			return true;
+		}
+		if (d->kind == DECLOBJECT && d->u.obj.storage == SDAUTO) {
+			/*
+			 * A local object whose initializer is a constant and
+			 * that is never assigned or address-taken has that
+			 * value for its whole lifetime, so it can stand in for
+			 * a constant immediate.  This is what GCC's constant
+			 * propagation gives asm "i" operands after inlining
+			 * (e.g. the kernel's __auto_type __flags in WARN).
+			 */
+			if (!d->u.obj.constinit_valid || d->u.obj.modified ||
+			    d->u.obj.addrtaken ||
+			    (d->qual & QUALVOLATILE) ||
+			    (d->type->qual & QUALVOLATILE) ||
+			    !((d->type->prop & PROPINT) ||
+			      d->type->kind == TYPEPOINTER))
+				return false;
+			asmimmnote(d, asmloc);
+			out->sym = NULL;
+			out->off = (long long)d->u.obj.constinit;
+			return true;
+		}
 		if (d->kind != DECLOBJECT && d->kind != DECLFUNC)
 			return false;
 		out->sym = asmdeclsym(d);
@@ -3379,7 +3501,6 @@ asmfindlabel(struct asmlabel *labels, size_t nlabels, const char *name,
 static jmp_buf asmerrjmp;
 static bool asmerractive;
 static char asmerrbuf[512];
-static struct location asmloc;
 
 static void
 asmerr(const char *fmt, ...)
@@ -6774,6 +6895,8 @@ funcasm(struct func *f, const char *tmpl, struct asmoperand *inops, size_t nops,
 		}
 		o[i].out = out;
 		o[i].in = in;
+		if (out)
+			markobjmodified(o[i].expr);
 		if (o[i].tied >= 0)
 			o[i].kind = ASM_REG;
 		else if (hasreg)
@@ -7657,6 +7780,23 @@ emitdataraw(struct decl *d, struct init *init)
 	init = expandinits(init, 0);
 	for (cur = init; cur; cur = cur->next)
 		cur->expr = eval(cur->expr);
+	/*
+	 * cproc-linux: remember file-scope const scalars initialised with a
+	 * constant.  asm "i" operands must then use the value, not the
+	 * symbol address (the address would neither be an immediate the
+	 * assembler accepts nor the value GCC substitutes).
+	 */
+	if (init && !init->next &&
+	    ((d->qual & QUALCONST) || (d->type->qual & QUALCONST)) &&
+	    d->u.obj.storage != SDTHREAD && d->type->size > 0 &&
+	    d->type->size <= 8 &&
+	    ((d->type->prop & PROPINT) || d->type->kind == TYPEPOINTER) &&
+	    init->start == 0 && init->end == d->type->size &&
+	    !init->bits.before && !init->bits.after &&
+	    init->expr->kind == EXPRCONST) {
+		d->u.obj.constinit_valid = true;
+		d->u.obj.constinit = init->expr->u.constant.u;
+	}
 	totalsize = d->type->size;
 	for (cur = init; cur; cur = cur->next)
 		if (cur->end > totalsize)

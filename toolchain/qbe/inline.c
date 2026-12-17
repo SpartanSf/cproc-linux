@@ -1098,7 +1098,6 @@ inline_caller(Fn *caller, struct fmap *m, struct cand *cands)
 
 static struct fmap *walkmap;
 static uchar *walkkeep;
-
 static void
 rawtok(const char *s, size_t n)
 {
@@ -1154,6 +1153,212 @@ scanrefs(Fn *fn, struct fmap *m, uchar *keep, int *queue, int *qt)
 #undef SCANREF
 }
 
+/* cproc-linux: dead argument elision.
+ *
+ * GCC's IPA pass replaces the arguments of a call with arbitrary values when
+ * the callee (defined in the same translation unit) does not read the
+ * corresponding parameter.  Besides saving code this drops address
+ * computations, so a reference to a linker-script symbol disappears from an
+ * argument that is never examined.  Linux relies on that: with CPU
+ * mitigations configured out, alternative.c still calls the no-op stubs
+ *
+ *     apply_retpolines(__retpoline_sites, __retpoline_sites_end);
+ *
+ * whose parameter lists are unused, and the stub sections are then not
+ * emitted by vmlinux.lds.S.  Pass a zero in place of such an argument; the
+ * call ABI is unchanged, only the value is.
+ *
+ * Only plain scalar parameters (Opar) of non-variadic, non-aggregate-return
+ * callees are considered, and only direct calls to a named function in the
+ * same input are rewritten.  Argument expressions still run where they have
+ * side effects; only the value handed to an unused parameter changes.
+ */
+struct deada {
+	int npar;
+	uint *partmp;
+	uchar *pdead; /* per parameter: value is never read */
+	uchar ok;
+};
+
+static void
+deadcount(Ref r, Fn *fn, uint *ucount)
+{
+	if (rtype(r) == RTmp && r.val < (uint)fn->ntmp)
+		ucount[r.val]++;
+}
+
+/* Count real uses of every temporary.  Definitions (instruction results and
+ * parameter slots) are not uses. */
+static void
+deadscan(Fn *fn, uint *ucount)
+{
+	Blk *b;
+	Phi *p;
+	Ins *i;
+	uint j;
+
+	for (b = fn->start; b; b = b->link) {
+		for (p = b->phi; p; p = p->link)
+			for (j = 0; j < p->narg; j++)
+				deadcount(p->arg[j], fn, ucount);
+		for (i = b->ins; i < &b->ins[b->nins]; i++) {
+			if (ispar(i->op))
+				continue;
+			deadcount(i->arg[0], fn, ucount);
+			deadcount(i->arg[1], fn, ucount);
+		}
+		deadcount(b->jmp.arg, fn, ucount);
+	}
+	deadcount(fn->retr, fn, ucount);
+}
+
+/* Is parameter temp p never read?  cproc spills every parameter into a stack
+ * slot on entry, so a parameter that is only stored into a slot that is
+ * never read (and never escapes) is unused as well: the store is dead. */
+static int
+paramunused(Fn *fn, uint p, uint *ucount)
+{
+	Blk *b;
+	Phi *p_;
+	Ins *i;
+	uint j, s;
+
+	for (b = fn->start; b; b = b->link) {
+		for (p_ = b->phi; p_; p_ = p_->link) {
+			for (j = 0; j < p_->narg; j++)
+				if (req(p_->arg[j], TMP(p)))
+					return 0;
+		}
+		if (req(b->jmp.arg, TMP(p)))
+			return 0;
+		for (i = b->ins; i < &b->ins[b->nins]; i++) {
+			if (ispar(i->op))
+				continue;
+			if (req(i->arg[0], TMP(p))) {
+				/* p spilled into a slot nobody reads? */
+				if (!(isstore(i->op) &&
+				      rtype(i->arg[1]) == RTmp &&
+				      (s = i->arg[1].val) < (uint)fn->ntmp &&
+				      ucount[s] == 1))
+					return 0;
+				continue;
+			}
+			if (req(i->arg[1], TMP(p)))
+				return 0;
+			if (req(i->to, TMP(p)) && !ispar(i->op))
+				return 0;
+		}
+	}
+	if (req(fn->retr, TMP(p)))
+		return 0;
+	return 1;
+}
+
+static void
+deadarg(Fn **fns, int nfns, struct fmap *m)
+{
+	struct deada *da;
+	int i, j, k, ci;
+	uint as, idx, nargs, *ucount;
+	Blk *b;
+	Ins *in, *a;
+	Fn *fn;
+	Con *co, c;
+
+	da = emalloc(nfns * sizeof da[0]);
+	memset(da, 0, nfns * sizeof da[0]);
+	for (i = 0; i < nfns; i++) {
+		fn = fns[i];
+		if (!fn->start || fn->vararg || fn->retty >= 0)
+			continue;
+		for (j = 0; (uint)j < fn->start->nins; j++) {
+			in = &fn->start->ins[j];
+			if (!ispar(in->op))
+				break;
+			if (in->op == Opare)
+				break;
+			if (in->op != Opar || rtype(in->to) != RTmp)
+				goto next;
+			da[i].npar++;
+		}
+		da[i].partmp = emalloc(da[i].npar * sizeof da[i].partmp[0]);
+		for (j = 0, k = 0; (uint)j < fn->start->nins && k < da[i].npar; j++) {
+			in = &fn->start->ins[j];
+			if (in->op == Opar)
+				da[i].partmp[k++] = in->to.val;
+		}
+		da[i].pdead = emalloc(da[i].npar ? da[i].npar : 1);
+		memset(da[i].pdead, 0, da[i].npar ? da[i].npar : 1);
+		ucount = emalloc(fn->ntmp * sizeof ucount[0]);
+		memset(ucount, 0, fn->ntmp * sizeof ucount[0]);
+		deadscan(fn, ucount);
+		for (j = 0; j < da[i].npar; j++)
+			da[i].pdead[j] = paramunused(fn, da[i].partmp[j], ucount);
+		free(ucount);
+		da[i].ok = 1;
+	next:;
+	}
+	for (i = 0; i < nfns; i++) {
+		fn = fns[i];
+		for (b = fn->start; b; b = b->link) {
+			idx = 0;
+			while (idx < b->nins) {
+				in = &b->ins[idx];
+				if (in->op == Ocall &&
+				    !req(in->arg[0], R) &&
+				    rtype(in->arg[0]) == RCon &&
+				    in->arg[0].val < (uint)fn->ncon) {
+					co = &fn->con[in->arg[0].val];
+					/* SExt only marks "may be defined in
+					 * another input"; a direct call still
+					 * names the symbol. */
+					if (co->type == CAddr &&
+					    (co->sym.type == SGlo ||
+					     co->sym.type == SExt)) {
+						ci = fmap_find(m, str(co->sym.id));
+						if (ci >= 0 && ci != i && da[ci].ok &&
+						    !fns[ci]->lnk.weak) {
+							as = idx;
+							while (as > 0 &&
+							       isarg(b->ins[as-1].op))
+								as--;
+							nargs = idx - as;
+							/* Only plain scalar argument
+							 * slots line up with plain
+							 * parameters; skip calls with
+							 * aggregate/env/vararg markers. */
+							for (k = 0; (uint)k < nargs; k++)
+								if (b->ins[as + k].op != Oarg)
+									break;
+							if ((uint)k != nargs)
+								goto nextcall;
+							for (k = 0; (uint)k < nargs &&
+							            k < da[ci].npar; k++) {
+								a = &b->ins[as + k];
+								if (!da[ci].pdead[k])
+									continue;
+								memset(&c, 0, sizeof c);
+								c.type = CBits;
+								c.bits.i = 0;
+								c.flt = a->cls == Ks ? 1 :
+								        a->cls == Kd ? 2 : 0;
+								a->arg[0] = newcon(&c, fn);
+							}
+						nextcall:;
+						}
+					}
+				}
+				idx++;
+			}
+		}
+	}
+	for (i = 0; i < nfns; i++) {
+		free(da[i].partmp);
+		free(da[i].pdead);
+	}
+	free(da);
+}
+
 int
 qbe_inline(Fn **fns, int nfns)
 {
@@ -1170,6 +1375,7 @@ qbe_inline(Fn **fns, int nfns)
 	for (i = 0; i < nfns; i++)
 		presimpl(fns[i]);
 	fmap_init(&m, fns, nfns);
+	deadarg(fns, nfns, &m);
 	cands = emalloc(nfns * sizeof(cands[0]));
 	for (i = 0; i < nfns; i++)
 		analyze(fns[i], &cands[i]);

@@ -1027,7 +1027,7 @@ main(int argc, char **argv)
 
 	for (int i = 1; i < argc; i++)
 		if (strcmp(argv[i], "--version") == 0) {
-			puts("cproc-linux 0.3.0 (x86_64-linux-gnu) [cproc + QBE]");
+			puts("cproc-linux 0.3.1 (x86_64-linux-gnu) [cproc + QBE]");
 			return 0;
 		}
 	for (int i = 1; i < argc; i++)

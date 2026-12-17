@@ -14,7 +14,7 @@
 #   build/busybox-work/musl-cc     generated compiler/linker wrapper
 #   build/busybox-work/bb-obj/     out-of-tree BusyBox build
 # Source tree:
-#   build/src/busybox-1.37.0/      patched with tools/patches/busybox-cproc.patch
+#   build/src/busybox-1.37.0/      extracted pristine (no source patch needed)
 #
 # Shared toolchain prerequisites (read-only):
 #   build/musl/{include,lib} from tools/build-musl.sh
@@ -24,9 +24,10 @@
 # (provenance archived in tools/patches/folded/):
 #   busybox-cpp-rescan.patch     cpp argument rescan/hide-set fix
 #   busybox-cproc-rodata.patch   string literals in non-mergeable .rodata
-# BusyBox source fix:
-#   tools/patches/busybox-cproc.patch          suppress _Pragma visibility
-#                                              macros under __cproc__
+# The former BusyBox source patch (suppressing the _Pragma visibility
+# macros under __cproc__) is retired: the preprocessor now evaluates
+# _Pragma and ignores GCC visibility pragmas, so include/platform.h builds
+# unmodified.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
@@ -35,7 +36,6 @@ SRC=$BUILD/src/busybox-1.37.0
 WORK=$BUILD/busybox-work
 OBJ=$WORK/bb-obj
 OUT=$BUILD/busybox
-PATCHES=$ROOT/tools/patches
 CONFIG=$ROOT/tools/busybox-cproc.config
 HOSTCC=${HOSTCC:-gcc}
 JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
@@ -43,17 +43,6 @@ BUSYBOX_URL=https://busybox.net/downloads/busybox-1.37.0.tar.bz2
 
 log() { echo "build-busybox: $*"; }
 die() { echo "build-busybox: error: $*" >&2; exit 1; }
-
-apply_patch() {
-    # $1 = source dir, $2 = patch file (unified -p1)
-    if patch -d "$1" -p1 -R --dry-run -s < "$2" >/dev/null 2>&1; then
-        log "patch already applied: $(basename "$2")"
-    else
-        patch -d "$1" -p1 -N -s --no-backup-if-mismatch < "$2" \
-            || die "failed to apply $(basename "$2")"
-        log "applied patch: $(basename "$2")"
-    fi
-}
 
 # --- prerequisites from the shared (read-only) build tree ---
 [ -f "$BUILD/musl/lib/libc.a" ] || die "missing build/musl/lib/libc.a (run tools/build-musl.sh first)"
@@ -63,9 +52,7 @@ for f in "$BUILD/bin/cpp" "$BUILD/bin/cproc" "$BUILD/bin/cproc-qbe" "$BUILD/bin/
     [ -x "$f" ] || die "missing shared toolchain artifact: $f (run tools/build-toolchain.sh and tools/build-binutils.sh first)"
 done
 [ -f "$CONFIG" ] || die "missing $CONFIG"
-[ -f "$PATCHES/busybox-cproc.patch" ] || die "missing tools/patches/busybox-cproc.patch"
 command -v ld >/dev/null 2>&1 || die "host GNU ld not found"
-command -v patch >/dev/null 2>&1 || die "patch not found"
 
 mkdir -p "$BUILD/src" "$WORK"
 
@@ -84,7 +71,6 @@ if [ ! -d "$SRC" ]; then
     rm -f "$tarball"
 fi
 [ -f "$SRC/Makefile" ] && [ -f "$SRC/Config.in" ] || die "unexpected BusyBox source tree: $SRC"
-apply_patch "$SRC" "$PATCHES/busybox-cproc.patch"
 
 # --- compiler/linker wrapper (no gcc/clang compiling BusyBox) ---
 cat > "$WORK/musl-cc" <<'EOF'

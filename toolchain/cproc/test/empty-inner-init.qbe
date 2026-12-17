@@ -1,0 +1,24 @@
+export data $whole = align 8 { z 24 }
+export data $tail = align 8 { z 16, w 7, z 4 }
+export
+function w $f() {
+@start.1
+	%.1 =l alloc8 24
+@body.2
+	storel 0, %.1
+	%.2 =l add %.1, 8
+	storel 0, %.2
+	%.3 =l add %.1, 16
+	storel 0, %.3
+	%.4 =l add %.1, 0
+	%.5 =w loadw %.4
+	%.6 =l extsw %.5
+	%.7 =l add %.1, 8
+	%.8 =l loadl %.7
+	%.9 =l add %.6, %.8
+	%.10 =l add %.1, 16
+	%.11 =w loadw %.10
+	%.12 =l extsw %.11
+	%.13 =l add %.9, %.12
+	ret %.13
+}

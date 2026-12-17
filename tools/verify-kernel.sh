@@ -79,168 +79,20 @@ make -C "$KDIR" ARCH=x86_64 mrproper > "$ROOT/build/kernel-mrproper.log" 2>&1 ||
 cp "$ROOT/configs/boot-cproc.config" "$KDIR/.config"
 
 # --- minimal cproc kernel compatibility patch ----------------------------
-# The pristine 6.12.122 tree fails to build with this cproc/QBE toolchain:
-#   * cproc defines no __int128/__SIZEOF_INT128__, so u128 is undeclared;
-#   * cproc does not fold local const/parameter values into asm "i"
-#     operands in non-inlined helper bodies (WARN flags, static_cpu_has,
-#     rip_rel_ptr, alternative_msr_write);
-#   * cproc emits references from unused/unreachable static inline code
-#     (fxsr converters, scoped-seqlock canary);
-#   * alternative.c references __*_sites linker symbols even when
-#     CONFIG_CPU_MITIGATIONS=n leaves their linker-script sections out.
-# Each change is either __cproc__-guarded or semantically equivalent.
-patch -p1 -d "$KDIR" <<'CPROC_KERNEL_PATCH'
---- a/include/linux/types.h
-+++ b/include/linux/types.h
-@@ -13,6 +13,8 @@
- #ifdef __SIZEOF_INT128__
- typedef __s128 s128;
- typedef __u128 u128;
-+#else
-+typedef struct { __u64 low, high; } __aligned(16) u128;
- #endif
- 
- typedef u32 __kernel_dev_t;
---- a/arch/x86/include/asm/bug.h
-+++ b/arch/x86/include/asm/bug.h
-@@ -91,9 +91,8 @@
-  */
- #define __WARN_FLAGS(flags)					\
- do {								\
--	__auto_type __flags = BUGFLAG_WARNING|(flags);		\
- 	instrumentation_begin();				\
--	_BUG_FLAGS(ASM_UD2, __flags, ASM_REACHABLE);		\
-+	_BUG_FLAGS(ASM_UD2, BUGFLAG_WARNING|(flags), ASM_REACHABLE);	\
- 	instrumentation_end();					\
- } while (0)
- 
---- a/arch/x86/include/asm/cpufeature.h
-+++ b/arch/x86/include/asm/cpufeature.h
-@@ -175,6 +175,12 @@
-  */
- static __always_inline bool _static_cpu_has(u16 bit)
- {
-+#ifdef __cproc__
-+	/* cproc cannot fold a function parameter into an asm immediate
-+	 * inside an out-of-line __always_inline body.  The runtime check is
-+	 * equivalent, only without the alternatives static patching. */
-+	return boot_cpu_has(bit);
-+#else
- 	asm goto(ALTERNATIVE_TERNARY("jmp 6f", %c[feature], "", "jmp %l[t_no]")
- 		".pushsection .altinstr_aux,\"ax\"\n"
- 		"6:\n"
-@@ -190,6 +196,7 @@
- 	return true;
- t_no:
- 	return false;
-+#endif
- }
- 
- #define static_cpu_has(bit)					\
---- a/arch/x86/include/asm/asm.h
-+++ b/arch/x86/include/asm/asm.h
-@@ -117,9 +117,14 @@
- #ifndef __pic__
- static __always_inline __pure void *rip_rel_ptr(void *p)
- {
-+#ifdef __cproc__
-+	/* qbe's kernel cmodel already emits RIP-relative symbol addresses. */
-+	return p;
-+#else
- 	asm("leaq %c1(%%rip), %0" : "=r"(p) : "i"(p));
- 
- 	return p;
-+#endif
- }
- #define RIP_REL_REF(var)	(*(typeof(&(var)))rip_rel_ptr(&(var)))
- #else
---- a/arch/x86/include/asm/nospec-branch.h
-+++ b/arch/x86/include/asm/nospec-branch.h
-@@ -595,6 +595,21 @@
- 	SPEC_STORE_BYPASS_SECCOMP,
- };
- 
-+#ifdef __cproc__
-+/* cproc cannot fold a function parameter into an asm immediate inside an
-+ * __always_inline body; expand at call sites where feature is constant. */
-+#define alternative_msr_write(msr, val, feature)			\
-+do {									\
-+	unsigned int __msr = (msr);					\
-+	u64 __val = (val);						\
-+	asm volatile(ALTERNATIVE("", "wrmsr", %c[feat])			\
-+		: : "c" (__msr),					\
-+		    "a" ((u32)__val),					\
-+		    "d" ((u32)(__val >> 32)),				\
-+		    [feat] "i" (feature)				\
-+		: "memory");						\
-+} while (0)
-+#else
- static __always_inline
- void alternative_msr_write(unsigned int msr, u64 val, unsigned int feature)
- {
-@@ -605,6 +620,7 @@
- 		    [feature] "i" (feature)
- 		: "memory");
- }
-+#endif
- 
- extern u64 x86_pred_cmd;
- 
---- a/arch/x86/kernel/vmlinux.lds.S
-+++ b/arch/x86/kernel/vmlinux.lds.S
-@@ -266,7 +266,7 @@
- 	}
- #endif
- 
--#ifdef CONFIG_MITIGATION_RETPOLINE
-+#if 1 /* CONFIG_MITIGATION_RETPOLINE symbols referenced unconditionally */
- 	/*
- 	 * List of instructions that call/jmp/jcc to retpoline thunks
- 	 * __x86_indirect_thunk_*(). These instructions can be patched along
-@@ -294,7 +294,7 @@
- 	}
- #endif
- 
--#ifdef CONFIG_X86_KERNEL_IBT
-+#if 1 /* CONFIG_X86_KERNEL_IBT symbols referenced unconditionally */
- 	. = ALIGN(8);
- 	.ibt_endbr_seal : AT(ADDR(.ibt_endbr_seal) - LOAD_OFFSET) {
- 		__ibt_endbr_seal = .;
-@@ -303,7 +303,7 @@
- 	}
- #endif
- 
--#ifdef CONFIG_FINEIBT
-+#if 1 /* CONFIG_FINEIBT symbols referenced unconditionally */
- 	. = ALIGN(8);
- 	.cfi_sites : AT(ADDR(.cfi_sites) - LOAD_OFFSET) {
- 		__cfi_sites = .;
---- a/arch/x86/kernel/fpu/regset.c
-+++ b/arch/x86/kernel/fpu/regset.c
-@@ -256,7 +256,7 @@
- }
- #endif /* CONFIG_X86_USER_SHADOW_STACK */
- 
--#if defined CONFIG_X86_32 || defined CONFIG_IA32_EMULATION
-+#if defined CONFIG_X86_32 || defined CONFIG_IA32_EMULATION || defined __cproc__
- 
- /*
-  * FPU tag word conversions.
---- a/include/linux/seqlock.h
-+++ b/include/linux/seqlock.h
-@@ -1209,7 +1209,11 @@
- 		spin_unlock_irqrestore(sst->lock_irqsave, sst->data);
- }
- 
-+#ifdef __cproc__
-+static inline void __scoped_seqlock_invalid_target(void) { }
-+#else
- extern void __scoped_seqlock_invalid_target(void);
-+#endif
- 
- #if (defined(CONFIG_CC_IS_GCC) && CONFIG_GCC_VERSION < 90000) || \
- 	defined(CONFIG_KASAN) || defined(CONFIG_UBSAN_ALIGNMENT)
-CPROC_KERNEL_PATCH
+# The patch lives in tools/patches/kernel-6.12-cproc.patch so every hunk is
+# reviewable in one place.  It now only contains hunks that are still needed:
+#   * cproc has no __int128/__SIZEOF_INT128__, so u128 needs a struct
+#     fallback (include/linux/types.h);
+#   * asm "i" operands that are function parameters cannot be folded without
+#     inlining (cpufeature.h static_cpu_has, asm.h rip_rel_ptr,
+#     nospec-branch.h alternative_msr_write);
+#   * unused static inline bodies that reference extern symbols and code that
+#     GCC proves unreachable after inlining/data-flow (fpu/regset.c,
+#     include/linux/seqlock.h).
+# The cproc frontend now folds asm immediates from constant-initialised
+# locals (arch/x86/include/asm/bug.h) and QBE elides dead call arguments
+# (vmlinux.lds.S section symbols), so those kernel hunks are gone.
+patch -p1 -d "$KDIR" < "$ROOT/tools/patches/kernel-6.12-cproc.patch"
 
 # --- 3. GCC-free kernel build --------------------------------------------
 rm -f "$RECORD" "$FORBIDDEN_LOG"

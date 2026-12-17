@@ -572,6 +572,7 @@ next(void)
 {
 	struct token *t;
 
+again:
 	for (;;) {
 		t = rawnext();
 		if (t->kind >= TPPIDENT) {
@@ -583,6 +584,27 @@ next(void)
 		break;
 	}
 	tok = *t;
+
+	/*
+	 * The _Pragma operator is evaluated during preprocessing and
+	 * produces no tokens.  Pragmas are accepted and ignored in this
+	 * dialect, so the operator and its parenthesised string operand are
+	 * consumed here.
+	 */
+	if (tok.kind >= TIDENT && strcmp(tokenstr(tok.kind), "_Pragma") == 0) {
+		struct location loc = tok.loc;
+
+		next();
+		if (tok.kind != TLPAREN)
+			error(&loc, "_Pragma operator requires '('");
+		next();
+		if (tok.kind != TSTRINGLIT)
+			error(&loc, "_Pragma operator requires a string literal");
+		next();
+		if (tok.kind != TRPAREN)
+			error(&loc, "_Pragma operator requires ')'");
+		goto again;
+	}
 
 	/* keyword aliases */
 	if (tok.kind >= ALIAS_ALIGNAS && tok.kind <= ALIAS__VOLATILE)

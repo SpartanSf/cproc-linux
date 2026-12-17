@@ -47,6 +47,49 @@ mkconstexpr(struct type *t, unsigned long long n)
 
 static struct expr *mkunaryexpr(enum tokenkind, struct expr *);
 
+/*
+ * cproc-linux: track automatic scalar objects that are assigned to or have
+ * their address taken.  A local whose initializer is a constant can then be
+ * used for asm "i" immediate operands (see qbe.c:asmimm_resolve), as long as
+ * it is never mutated.  Aliasing through a pointer is covered by marking the
+ * pointer operand as address-taken, which is conservative but safe.
+ */
+static void
+markobj(struct expr *e, bool addr)
+{
+	struct decl *d;
+
+	if (!e)
+		return;
+	switch (e->kind) {
+	case EXPRIDENT:
+		d = e->u.ident.decl;
+		if (d && d->kind == DECLOBJECT && d->u.obj.storage == SDAUTO) {
+			if (addr)
+				d->u.obj.addrtaken = true;
+			else
+				d->u.obj.modified = true;
+		}
+		break;
+	case EXPRBITFIELD:
+	case EXPRCAST:
+		markobj(e->base, addr);
+		break;
+	case EXPRUNARY:
+		if (e->op == TMUL || e->op == TBAND)
+			markobj(e->base, true);
+		break;
+	default:
+		break;
+	}
+}
+
+void
+markobjmodified(struct expr *e)
+{
+	markobj(e, false);
+}
+
 /* 6.3.2.1 Conversion of arrays and function designators */
 static struct expr *
 decay(struct expr *e)
@@ -99,6 +142,7 @@ mkunaryexpr(enum tokenkind op, struct expr *base)
 			error(&tok.loc, "'&' operand is not an lvalue or function designator");
 		if (base->kind == EXPRBITFIELD)
 			error(&tok.loc, "cannot take address of bit-field");
+		markobj(base, true);
 		expr = mkexpr(EXPRUNARY, mkpointertype(base->type, base->qual), base);
 		expr->op = op;
 		return expr;
@@ -1197,6 +1241,7 @@ mkincdecexpr(enum tokenkind op, struct expr *base, bool post)
 	e->qual = base->qual;	/* Zehnix patch: propagate volatile/const to the store */
 	e->op = op;
 	e->u.incdec.post = post;
+	markobj(base, false);
 	return e;
 }
 
@@ -1676,6 +1721,7 @@ mkassignexpr(struct expr *l, struct expr *r)
 	e = mkexpr(EXPRASSIGN, l->type, NULL);
 	e->u.assign.l = l;
 	e->u.assign.r = exprassign(r, l->type);
+	markobj(l, false);
 	return e;
 }
 

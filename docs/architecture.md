@@ -1,6 +1,6 @@
 # Architecture
 
-Cproc-Linux 0.3.0 is a fork and integration around
+Cproc-Linux 0.3.1 is a fork and integration around
 [cproc](https://git.sr.ht/~mcf/cproc) and [QBE](https://c9x.me/compile/),
 with a standalone preprocessor, x86_64/ELF binutils replacements, and a
 GCC-free path for building an x86_64 Linux kernel (both target C and native
@@ -63,7 +63,7 @@ Because the host configuration is generated at build time, the driver and
 `-dM -E`, and `-print-file-name=` queries without executing host GCC.
 `-dumpmachine` reports `x86_64-linux-gnu`, `-dumpversion` reports `5.1.0`
 for Kbuild's GCC probe, and the wrapper identity is
-`cproc-linux 0.3.0 (x86_64-linux-gnu) [cproc + QBE]`.
+`cproc-linux 0.3.1 (x86_64-linux-gnu) [cproc + QBE]`.
 
 ## Components
 
@@ -215,7 +215,7 @@ with `PATH` prepended by `build/binutils/path/` and `CPROC_AS` set to
   `CPROC_FALLBACK=1` is explicitly set. `tools/build-kernel.sh` sets
   `CPROC_GCC=/bin/false` by default and does not enable fallback, so
   compiler probes and fallback paths cannot silently call GCC. The
-  reported 0.3.0 verification additionally used failing fake
+  reported 0.3.1 verification additionally used failing fake
   `gcc`/`cc`/`g++`/`clang` wrappers on `PATH` and `CPROC_FALLBACK=1` with a
   record file to prove zero fallbacks.
 - **Kconfig compatibility.** `configs/boot-cproc.config` and
@@ -255,9 +255,9 @@ initramfs = BusyBox root + /init + /sbin/cproc-exit
   -> replacement `as` -> host GNU `ld`, with musl headers/crt/libc. It
   invokes no GCC/Clang for C compilation.
 - `tools/build-busybox.sh` builds BusyBox statically against the
-  cproc-built musl, applying `tools/patches/busybox-cproc.patch` (no
-  `_Pragma` visibility syntax under `__cproc__`). BusyBox's Kconfig host
-  tools are the only host-compiler-built pieces.
+  cproc-built musl from unmodified sources (`_Pragma` is handled by the
+  compiler now). BusyBox's Kconfig host tools are the only
+  host-compiler-built pieces.
 - `tools/build-system.sh` stages an initramfs and `tools/verify-system.sh`
   boots it. `/init` mounts proc/sys/devtmpfs, runs applet checks, prints
   `CPROC_SYSTEM: RESULT OK`, and exits QEMU through the cproc-built
@@ -283,10 +283,11 @@ contains three captured x86_64 6.12.122 kernel configurations:
 - `configs/boot-tiny.config` — a captured host-GCC 14.2.0 reference
   configuration.
 
-`tools/verify-kernel.sh` applies the 6.12.122 compatibility patch and
-`tools/verify-kernel-7.4.sh` downloads Linux 7.4-rc7, applies its
-16-file compatibility patch, runs `olddefconfig`, builds `bzImage`, and
-boots it. The 6.12.122 manual path remains available through
+`tools/verify-kernel.sh` applies the 6.12.122 compatibility patch
+(`tools/patches/kernel-6.12-cproc.patch`, 6 files) and
+`tools/verify-kernel-7.4.sh` downloads Linux 7.4-rc7, applies
+`tools/patches/kernel-7.4-cproc.patch` (9 files), runs `olddefconfig`,
+builds `bzImage`, and boots it. The 6.12.122 manual path remains available through
 `tools/build-kernel.sh`.
 
 `tools/mk-initramfs.sh` builds a legacy glibc-static smoke initramfs from

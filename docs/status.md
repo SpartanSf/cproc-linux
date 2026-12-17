@@ -1,10 +1,10 @@
 # Status
 
-**Release:** Cproc-Linux 0.3.0 (`VERSION`)
-**Compiler identity:** `cproc-linux 0.3.0 (x86_64-linux-gnu) [cproc + QBE]`
+**Release:** Cproc-Linux 0.3.1 (`VERSION`)
+**Compiler identity:** `cproc-linux 0.3.1 (x86_64-linux-gnu) [cproc + QBE]`
 **Supported host/target:** x86_64 Linux host building x86_64 Linux systems
 
-0.3.0 extends the 0.2.0 kernel-only toolchain into a complete GCC-free
+0.3.1 extends the 0.2.0 kernel-only toolchain into a complete GCC-free
 Linux system: Linux 7.4-rc7 and 6.12.122 kernels, a static musl libc, and
 a static BusyBox, all compiled with cproc/QBE, booting to a BusyBox shell
 in QEMU.
@@ -12,12 +12,12 @@ in QEMU.
 ## Verification status
 
 All results below were reproduced on 2026-12-17 against the committed
-0.3.0 tree with prebuilt artifacts under `build/` (ignored by Git).
+0.3.1 tree with prebuilt artifacts under `build/` (ignored by Git).
 
 | Check | Command | Result |
 |---|---|---|
-| Self-test suite | `./tests/self-test.sh` | **96 passed, 0 failed** |
-| Upstream cproc golden suite | `(cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)` | **196/196 tests passed** |
+| Self-test suite | `./tests/self-test.sh` | **103 passed, 0 failed** |
+| Upstream cproc golden suite | `(cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)` | **201/201 tests passed** |
 | QBE test suite (native amd64) | `(cd toolchain/qbe && ln -s ../../build/bin/qbe qbe && ./tools/test.sh all)` | **All is fine!** (85 `.ssa` cases) |
 | Linux 7.4-rc7 GCC-free build + boot | `./tools/verify-kernel-7.4.sh` | **683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK`** |
 | Linux 6.12.122 GCC-free build + boot | `./tools/verify-kernel.sh` | **681 cproc ok (630 target + 51 host-tool), 0 gcc fallback, `CPROC_BOOT: RESULT OK`** |
@@ -39,18 +39,18 @@ for their C code.
 | Kernel C compiles | 683 `CC` + 18 `HOSTCC` | 681 cproc ok (630 + 51) |
 | cproc wrapper invocations | 715 C + 44 asm-preprocess | — |
 | gcc fallback / forbidden calls | 0 / 0 | 0 / 0 |
-| Kernel compatibility patch | 16 files | 8 files |
+| Kernel compatibility patch | 9 files | 6 files |
 | `bzImage` | 1,520,640 bytes | 1,246,208 bytes |
 | `vmlinux` | 10,937,608 bytes | 12,676,760 bytes |
 | Build wall time (16 cores) | ~34 s | ~29 s |
-| `objtool` warnings | 1,644 | — |
+| `objtool` warnings | 1,645 | — |
 | modpost warnings | 11 | — |
 
 System image: BusyBox 433,088 bytes, initramfs 458,240 bytes, 61 applets.
 musl: `libc.a` ~2.6 MB, 1,280 objects, 218 headers, plus `crt1.o`,
 `crti.o`, `crtn.o` and empty compatibility archives.
 
-## Supported scope in 0.3.0
+## Supported scope in 0.3.1
 
 - **Host:** x86_64 Linux, using a host C compiler only to bootstrap the
   host toolchain, replacement binutils, `cc-cproc`, and build-system host
@@ -75,20 +75,23 @@ musl: `libc.a` ~2.6 MB, 1,280 objects, 218 headers, plus `crt1.o`,
 
 ## Known limitations and caveats
 
-- **Kernel compatibility patches remain.** `tools/verify-kernel.sh` embeds
-  an 8-file patch for 6.12.122; `tools/verify-kernel-7.4.sh` embeds a
-  16-file patch for 7.4-rc7 (plus config tweaks such as disabling
-  `CONFIG_CRC_OPTIMIZATIONS`). Reasons include missing `__int128`
-  (`include/linux/types.h`), inline-asm immediate operands that cproc does
-  not fold as constants, unused static-inline emission causing unresolved
-  references, runtime fallbacks for `_static_cpu_has`/alternative macros,
-  newer `get_user`/`put_user` asm-goto forms, empty inner initializers,
-  over-aligned stack locals, and `_Pragma`/anonymous tagged-struct
-  handling. These patches are the roadmap for compiler hardening.
-- **Non-fatal `objtool`/modpost warnings.** 7.4-rc7 builds with 1,644
-  `objtool` warnings (1,337 unreachable instruction, 251 sibling-call/
-  stack-frame, 27 UACCESS-related, etc.) and 11 modpost section-mismatch
-  warnings. The kernel links and boots; warning-clean codegen is not yet
+- **Kernel compatibility patches remain, but are shrinking.**
+  `tools/verify-kernel.sh` applies a 6-file patch for 6.12.122 and
+  `tools/verify-kernel-7.4.sh` a 9-file patch for 7.4-rc7 (plus config
+  tweaks such as disabling `CONFIG_CRC_OPTIMIZATIONS`). 0.3.1 retired the
+  asm-constant-local, `_Pragma`, `__builtin_strlen`, dead-argument, and
+  empty initializer/alignment workarounds. Remaining reasons: no
+  `__int128` (`u128` fallback), asm immediates that are function
+  parameters (needs inlining/cross-function constant propagation),
+  `_static_cpu_has`/alternative runtime fallbacks, newer
+  `get_user`/`put_user` asm-goto forms, and x86 SIMD crypto assembly the
+  replacement `as` rejects. Every hunk is classified in
+  `tools/patches/kernel-hunks-audit.md`; the `__int128` design note is in
+  `toolchain/cproc/doc/int128.md`.
+- **Non-fatal `objtool`/modpost warnings.** 7.4-rc7 builds with 1,645
+  `objtool` warnings (unreachable instruction, sibling-call/stack-frame,
+  UACCESS-related, etc.), 11 modpost section-mismatch warnings, and 0
+  compiler warnings. The kernel links and boots; warning-clean codegen is not yet
   achieved.
 - **Replacement `ld` is scoped to kernel links.** Static userland links use
   host GNU `ld`; the replacement `ld` is used for kernel
@@ -98,7 +101,8 @@ musl: `libc.a` ~2.6 MB, 1,280 objects, 218 headers, plus `crt1.o`,
 - **Language gaps.** `long double` is implemented as 8-byte `double`
   (not x86-64 80-bit), `_Complex` is unsupported, and aggregate `va_arg`
   is limited. musl is patched accordingly (e.g. `LDBL_*`, one `semun`
-  `va_arg` case); BusyBox is patched to avoid `_Pragma` visibility syntax.
+  `va_arg` case). BusyBox now builds from unmodified sources after
+  `_Pragma` support was added.
 - **BusyBox is a minimal configuration.** 61 applets (ash, init, mount,
   core file/text utilities); networking, awk, and desktop features are
   excluded.
@@ -114,7 +118,7 @@ musl: `libc.a` ~2.6 MB, 1,280 objects, 218 headers, plus `crt1.o`,
   `tools/build-binutils.sh` compiles the replacement binutils;
   `tools/mk-initramfs.sh` and BusyBox's Kconfig use host tools. The
   *system C code* is GCC-free, but the toolchain itself is
-  host-bootstrapped in 0.3.0.
+  host-bootstrapped in 0.3.1.
 - **Kbuild/GCC/binutils identity is a compatibility shim.** `cc-cproc`
   reports `-dumpversion` `5.1.0` and GCC-style macros to Kbuild; the
   replacement binutils report GNU Binutils 2.44 version strings; the
@@ -136,7 +140,7 @@ musl: `libc.a` ~2.6 MB, 1,280 objects, 218 headers, plus `crt1.o`,
 
 ## Not claimed
 
-Cproc-Linux 0.3.0 is not claimed to be a complete GCC replacement, a
+Cproc-Linux 0.3.1 is not claimed to be a complete GCC replacement, a
 drop-in replacement for GNU binutils outside the documented kernel subset,
 a validated SMP/module kernel toolchain, a validated non-x86_64 toolchain,
 a general-purpose hosted C environment, or a self-hosting build from source

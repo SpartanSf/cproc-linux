@@ -3,6 +3,63 @@
 All notable changes to Cproc-Linux are recorded here. The project version
 is tracked in `VERSION`.
 
+## 0.3.1 — 2026-12-17
+
+Compiler hardening: the kernel compatibility patches shrink from 8 to 6
+files for Linux 6.12.122 and from 16 to 9 files for 7.4-rc7, while the
+GCC-free system remains fully verified.
+
+### Capabilities added to cproc/QBE/cpp
+
+- **Inline-asm immediate operands:** `"i"` operands now fold
+  constant-initialised auto locals (with mutation/address-taken checks and
+  a deferred diagnostic when the object changes later). This retires the
+  `bug.h` workarounds in both kernels.
+- **Constant `const` objects in asm immediates:** file-/block-scope
+  `const` objects with constant initialisers are folded by value instead
+  of emitting a symbol address.
+- **`__builtin_strlen("literal")`** is folded up to the first NUL; retires
+  the 7.4 `moduleparam.h` hunk.
+- **`_Pragma` operator** is evaluated and consumed (pragmas ignored);
+  retires the 7.4 `unroll.h`/`compiler-gcc.h` hunks and removes the last
+  BusyBox source patch. BusyBox is now built from unmodified sources.
+- **Dead-argument elision:** direct calls to same-translation-unit
+  functions whose parameter is never read pass 0, preserving the ABI and
+  retiring the `vmlinux.lds.S` workarounds.
+- **Kernel patch extraction:** the verifiers now apply
+  `tools/patches/kernel-6.12-cproc.patch` and
+  `tools/patches/kernel-7.4-cproc.patch`, with every hunk classified in
+  `tools/patches/kernel-hunks-audit.md`.
+
+### Patch reduction
+
+| Kernel | Before | After |
+|---|---|---|
+| Linux 6.12.122 | 8 files / 12 hunks | 6 files / 9 hunks |
+| Linux 7.4-rc7 | 16 files / 24 hunks | 9 files / 12 hunks |
+
+Remaining hunks are `u128`/`__int128`, asm immediates that are function
+parameters requiring inlining/constant propagation, and x86 SIMD crypto
+assembly the replacement `as` does not support. `__int128` is not faked:
+a frontend-only type would be dead code without arithmetic/ABI support;
+the smallest viable design is documented in `toolchain/cproc/doc/int128.md`.
+
+### Tests
+
+- Self-tests: **103 passed, 0 failed** (was 96).
+- cproc golden suite: **201/201 passed** (was 196).
+- New tests: `pragma_operator`, `builtin_strlen`, `asm_imm_const`,
+  `asm_imm_modified` (negative), `empty_inner_init`, `local_align64`,
+  `dead_argument`, plus five new cproc golden cases.
+
+### Verification
+
+- Linux 6.12.122: 681 cproc ok, 0 gcc fallback, 28–29 s, boot OK.
+- Linux 7.4-rc7: 683 CC + 18 HOSTCC, 0 gcc fallback, boot OK, warning
+  lines 1,656 (1,645 objtool, 11 modpost, 0 compiler).
+- musl, BusyBox (61 applets), and full system boot: OK.
+- `VERSION` and tool version strings bumped to `0.3.1`.
+
 ## 0.3.0 — 2026-12-17
 
 The first release that boots a complete GCC-free Linux system: a Linux

@@ -797,6 +797,89 @@ static int detect_guard(const char *src, char *guard, size_t gsz,
 
 static char *expand_text(const char *input);
 
+/*
+ * The _Pragma operator (C99 6.10.9) is evaluated during preprocessing and
+ * produces no tokens: _Pragma("...") behaves like #pragma <destringized
+ * text>.  This dialect accepts and ignores every pragma (#pragma handling
+ * below does the same), so the operator only has to be recognised and
+ * removed from the fully expanded output line.
+ *
+ * The line is compacted in place.  String and character literals are
+ * copied verbatim, so the text of a stringified _Pragma is left alone, and
+ * a single space is left behind so neighbouring tokens cannot merge (e.g.
+ * "a _Pragma("...") b" must stay two tokens).
+ */
+static void
+strip_pragmas(char *s)
+{
+    char *r = s, *w = s;
+    char prev = 0;
+
+    while (*r) {
+        if (r[0] == '_' && strncmp(r, "_Pragma", 7) == 0 &&
+            !(prev != 0 && cpp_idc[(unsigned char)prev])) {
+            char *p = r + 7;
+
+            if (!(p[0] != 0 && cpp_idc[(unsigned char)p[0]])) {
+                while (*p == ' ' || *p == '\t')
+                    p++;
+                if (*p == '(') {
+                    char *q;
+                    p++;
+                    while (*p == ' ' || *p == '\t')
+                        p++;
+                    if (*p != '"') {
+                        fprintf(stderr, "cpp: _Pragma operator requires a string literal\n");
+                        exit(1);
+                    }
+                    q = p + 1;
+                    while (*q && *q != '"') {
+                        if (*q == '\\' && q[1])
+                            q++;
+                        q++;
+                    }
+                    if (*q != '"') {
+                        fprintf(stderr, "cpp: unterminated _Pragma string literal\n");
+                        exit(1);
+                    }
+                    q++;
+                    while (*q == ' ' || *q == '\t')
+                        q++;
+                    if (*q != ')') {
+                        fprintf(stderr, "cpp: _Pragma operator requires ')'\n");
+                        exit(1);
+                    }
+                    /* Drop the operator; keep one space for token spacing. */
+                    *w++ = ' ';
+                    prev = ' ';
+                    r = q + 1;
+                    continue;
+                }
+            }
+        }
+        if (*r == '"' || *r == '\'') {
+            char quote = *r;
+
+            *w++ = *r++;
+            while (*r) {
+                if (*r == '\\' && r[1])
+                    *w++ = *r++;
+                *w++ = *r;
+                if (*r == quote) {
+                    r++;
+                    break;
+                }
+                r++;
+            }
+            prev = quote;
+            continue;
+        }
+        prev = *r;
+        *w++ = *r++;
+    }
+    *w = '\0';
+}
+
 /* cproc-linux: track macros expanded while prescanning a function-like
  * macro argument.  Argument expansion results are substituted into the
  * replacement list and rescanned; if a macro that was already expanded
@@ -2150,6 +2233,7 @@ static void process_file(const char *path, int depth, struct sbuf *out,
             char *ex = expand_text(pending != NULL ? pending : p);
             cpp_expand_top = 0;
             if (!cpp_unterminated) {
+                strip_pragmas(ex);
                 sb_adds(out, ex);
                 sb_addc(out, '\n');
                 free(ex);
@@ -2180,6 +2264,7 @@ static void process_file(const char *path, int depth, struct sbuf *out,
         char *ex = expand_text(pending);
         cpp_expand_top = 0;
         if (!cpp_unterminated) {
+            strip_pragmas(ex);
             sb_adds(out, ex);
         } else {
             sb_adds(out, pending);
