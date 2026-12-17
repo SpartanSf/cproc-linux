@@ -369,7 +369,7 @@ emitfin(FILE *f, char *sec[3])
 	emit_rawasms(f);
 	Asmbits *b;
 	int lg, i;
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 	union { int32_t i; float f; } u;
 #endif
 
@@ -391,7 +391,7 @@ emitfin(FILE *f, char *sec[3])
 						"\n\t.quad 0\n\n",
 						(int64_t)b->n);
 				else if (lg == 3)
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 					{ double dv; memcpy(&dv, &b->n, sizeof dv);
 					fprintf(f,
 						"\n\t.quad %"PRId64
@@ -403,7 +403,7 @@ emitfin(FILE *f, char *sec[3])
 						(int64_t)b->n);
 #endif
 				else if (lg == 2) {
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 					u.i = b->n;
 					fprintf(f,
 						"\n\t.int %"PRId32

@@ -932,11 +932,11 @@ primaryexpr(struct scope *s)
 		}
 		if (strpbrk(tok.lit, base == 16 ? ".pP" : ".eE")) {
 			/* floating constant */
-#ifdef ZEHNIX_NO_FLOAT
-			cproc_strtod(tok.lit, &end);	/* Zehnix: fatal by design */
+#ifdef CPROC_NO_FLOAT
+			cproc_strtod(tok.lit, &end);	/* Cproc-Linux: fatal by design */
 			end = tok.lit + strlen(tok.lit);
 #else
-			e->u.constant.f = cproc_strtod(tok.lit, &end);	/* Zehnix patch: no libc strtod */
+			e->u.constant.f = cproc_strtod(tok.lit, &end);	/* Cproc-Linux patch: no libc strtod */
 #endif
 			if (end == tok.lit)
 				error(&tok.loc, "invalid floating constant '%s'", tok.lit);
@@ -1259,8 +1259,8 @@ builtinfunc(struct scope *s, enum builtinkind kind)
 	case BUILTININFF:
 		e = mkexpr(EXPRCONST, &typefloat, NULL);
 		/* TODO: use INFINITY here when we can handle musl's math.h */
-#ifdef ZEHNIX_NO_FLOAT
-		cproc_strtod("inf", NULL);	/* Zehnix: fatal by design */
+#ifdef CPROC_NO_FLOAT
+		cproc_strtod("inf", NULL);	/* Cproc-Linux: fatal by design */
 #else
 		e->u.constant.f = (double)cproc_strtod("inf", NULL);
 #endif
@@ -1271,8 +1271,8 @@ builtinfunc(struct scope *s, enum builtinkind kind)
 			error(&tok.loc, "__builtin_nanf currently only supports empty string literals");
 		e = mkexpr(EXPRCONST, &typefloat, NULL);
 		/* TODO: use NAN here when we can handle musl's math.h */
-#ifdef ZEHNIX_NO_FLOAT
-		cproc_strtod("nan", NULL);	/* Zehnix: fatal by design */
+#ifdef CPROC_NO_FLOAT
+		cproc_strtod("nan", NULL);	/* Cproc-Linux: fatal by design */
 #else
 		e->u.constant.f = (double)cproc_strtod("nan", NULL);
 #endif
@@ -1393,7 +1393,7 @@ mkincdecexpr(enum tokenkind op, struct expr *base, bool post)
 	if (base->qual & QUALCONST)
 		error(&tok.loc, "operand of '%s' operator is const qualified", tokenstr(op));
 	e = mkexpr(EXPRINCDEC, base->type, base);
-	e->qual = base->qual;	/* Zehnix patch: propagate volatile/const to the store */
+	e->qual = base->qual;	/* Cproc-Linux patch: propagate volatile/const to the store */
 	e->op = op;
 	e->u.incdec.post = post;
 	markobj(base, false);
@@ -1494,7 +1494,7 @@ postfixexpr(struct scope *s, struct expr *r)
 			r->lvalue = lvalue;
 			if (m->bits.before || m->bits.after) {
 				e = mkexpr(EXPRBITFIELD, r->type, r);
-				e->qual = r->qual;	/* Zehnix patch: propagate volatile/const */
+				e->qual = r->qual;	/* Cproc-Linux patch: propagate volatile/const */
 				e->lvalue = lvalue;
 				e->u.bitfield.bits = m->bits;
 			} else {

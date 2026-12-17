@@ -5,7 +5,7 @@
 #define SCHAR_MIN  (-128)
 #define SCHAR_MAX  127
 #define UCHAR_MAX  255
-/* Zehnix enforces unsigned char by default */
+/* Cproc-Linux enforces unsigned char by default */
 #define CHAR_MIN   0
 #define CHAR_MAX   UCHAR_MAX
 

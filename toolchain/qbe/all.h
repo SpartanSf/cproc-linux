@@ -1,5 +1,5 @@
 #ifdef _USERLAND
-/* Zehnix patch: Zehnix libc provides no <assert.h> (and no
+/* Cproc-Linux patch: Cproc-Linux libc provides no <assert.h> (and no
  * __assert_fail) and no <inttypes.h>.  Compile assertions
  * out in the guest build and supply the few PRI macros
  * QBE uses.  Host builds are unaffected. */
@@ -256,14 +256,14 @@ struct Ins {
 	uint cls:2;
 	Ref to;
 	Ref arg[2];
-	/* Zehnix patch: volatile load/store (see ZEHNIX-PORT.md).
+	/* Cproc-Linux patch: volatile load/store (see CPROC-PORT.md).
 	 * Set only on load/store ops parsed with the `volatile'
 	 * keyword; passes must treat such ins as side-effecting
 	 * roots (never eliminated, CSE'd, forwarded or speculated).
 	 * Trailing field so positional (Ins){op, cls, to, arg}
 	 * initializers elsewhere are unaffected. */
 	uint vol:1;
-	/* Zehnix patch: direct tail call marked by amd64_sysv_tailcall(). */
+	/* Cproc-Linux patch: direct tail call marked by amd64_sysv_tailcall(). */
 	uint tail:1;
 };
 

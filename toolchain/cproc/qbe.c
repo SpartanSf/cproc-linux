@@ -180,7 +180,7 @@ struct qbetype {
 struct inst {
 	enum instkind kind;
 	int class;
-	int vol;	/* Zehnix patch: emit the QBE `volatile` keyword */
+	int vol;	/* Cproc-Linux patch: emit the QBE `volatile` keyword */
 	struct value res, *arg[2];
 };
 
@@ -301,7 +301,7 @@ struct func {
 	bool hasvolatileasm;
 };
 
-/* Zehnix patch: pointer class in emitted IL is 'l' on every target —
+/* Cproc-Linux patch: pointer class in emitted IL is 'l' on every target —
  * QBE's IL type system fixes alloc results and load/store addresses
  * at Kl (parse.c optab: alloc4 T(e,l,...), load argcls m=Kl), even on
  * i386 where an l temp is a register pair whose low half carries the
@@ -418,7 +418,7 @@ value_isl(struct value *v)
 }
 
 static struct value *
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 mkfltconst(int kind, double n)
 #else
 mkfltconst(int kind, unsigned long long n)
@@ -428,7 +428,7 @@ mkfltconst(int kind, unsigned long long n)
 
 	v = xalloc(sizeof(*v));
 	v->kind = kind;
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 	v->u.f = n;
 #else
 	v->u.i = n;
@@ -458,7 +458,7 @@ qbetype(struct type *t)
 		return l;
 	if (!(t->prop & PROPSCALAR))
 		return l;
-	/* Zehnix patch: on an ILP32 target (frontend pointer size 4) a
+	/* Cproc-Linux patch: on an ILP32 target (frontend pointer size 4) a
 	 * pointer VALUE is a w-class temp — loadw/storew width, w data
 	 * class (struct layouts stay 4-byte-per-pointer), and w
 	 * function params/returns/call args so pointers occupy single
@@ -532,7 +532,7 @@ mkinst(struct func *f, int op, int class, struct value *arg0, struct value *arg1
 	return inst;
 }
 
-/* Zehnix patch: funcinstv is funcinst plus a volatile flag so the
+/* Cproc-Linux patch: funcinstv is funcinst plus a volatile flag so the
  * emitter writes the QBE `volatile` keyword (loads/stores only). */
 static bool funcinst_startmode;
 
@@ -868,7 +868,7 @@ convert(struct func *f, struct type *dst, struct type *src, struct value *l)
 	enum instkind op;
 	struct value *r = NULL;
 	int class;
-	/* Zehnix patch: original pointer-ness, before the typeulong
+	/* Cproc-Linux patch: original pointer-ness, before the typeulong
 	 * mapping below erases it (needed for the ILP32 extuw step). */
 	int dstptr = dst->kind == TYPEPOINTER;
 	int srcptr = src->kind == TYPEPOINTER;
@@ -1214,7 +1214,7 @@ funcstore(struct func *f, struct type *t, enum typequal tq, struct lvalue lval,
 	struct qbetype qt;
 	int bits;
 
-	/* Zehnix patch: volatile stores are emitted with the QBE
+	/* Cproc-Linux patch: volatile stores are emitted with the QBE
 	 * `volatile` keyword instead of being rejected. */
 	if (tq & QUALCONST)
 		error(&tok.loc, "cannot store to 'const' object");
@@ -1278,7 +1278,7 @@ funcload(struct func *f, struct type *t, enum typequal tq, struct lvalue lval)
 		return lval.addr;
 	}
 	qt = qbetype(t);
-	/* Zehnix patch: volatile loads get the QBE `volatile` keyword.
+	/* Cproc-Linux patch: volatile loads get the QBE `volatile` keyword.
 	 * Pointer loads on ILP32 are plain loadw (w result, matching
 	 * the w pointer-value class; see qbetype). */
 	v = funcinstv(f, qt.load, qt.base, lval.addr, NULL, (tq & QUALVOLATILE) != 0);
@@ -2253,7 +2253,7 @@ funcexpr(struct func *f, struct expr *e)
 			               mkintconst(e->consthi));
 		if (t->prop & PROPINT || t->kind == TYPEPOINTER)
 			return mkintconst(e->u.constant.u);
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		if (t->prop & PROPFLOAT)
 			return mkfltconst(t->size == 4 ? VALUE_FLTCONST : VALUE_DBLCONST,
 			                 e->u.constant.f);
@@ -2285,7 +2285,7 @@ funcexpr(struct func *f, struct expr *e)
 		} else if (t->prop & PROPINT) {
 			r = mkintconst(1);
 		} else if (t->prop & PROPFLOAT) {
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 			r = mkfltconst(t->size == 4 ? VALUE_FLTCONST : VALUE_DBLCONST, 1);
 #else
 			r = mkfltconst(t->size == 4 ? VALUE_FLTCONST : VALUE_DBLCONST, 0x3ff0000000000000ull);
@@ -2515,7 +2515,7 @@ funcexpr(struct func *f, struct expr *e)
 				fatal("internal error; unsupported __int128 operator");
 			}
 		}
-		/* Zehnix patch: pointer arithmetic on ILP32 runs in w
+		/* Cproc-Linux patch: pointer arithmetic on ILP32 runs in w
 		 * (addw; Kl address operands are admitted as Kw by
 		 * usecheck and the i386 backend operates on the low
 		 * halves).  No extuw needed here — dereference sites
@@ -2959,7 +2959,7 @@ emitvalue(struct value *v)
 		ob_putn("%.", 2);
 		ob_putu(v->id);
 		break;
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 	case VALUE_FLTCONST:
 		printf("s_%.17g", v->u.f);
 		break;
@@ -2969,7 +2969,7 @@ emitvalue(struct value *v)
 #else
 	case VALUE_FLTCONST:
 	case VALUE_DBLCONST:
-		fatal("floating-point constants are not supported on Zehnix");
+		fatal("floating-point constants are not supported on Cproc-Linux");
 #endif
 	case VALUE_GLOBAL:
 		if (v->kind & VALUE_EXTERN)
@@ -3093,7 +3093,7 @@ emitinst(struct inst **instp, struct inst **instend)
 		ob_putc('\n');
 		return instp + 1;
 	}
-	/* Zehnix patch: `loadw volatile %p` / `storew volatile %v, %p` */
+	/* Cproc-Linux patch: `loadw volatile %p` / `storew volatile %v, %p` */
 	if (inst->vol)
 		ob_putn("volatile ", 9);
 	emitvalue(inst->arg[0]);
@@ -8653,10 +8653,10 @@ dataitem(struct expr *expr, unsigned long long size)
 			printf("l %llu, l %llu", expr->u.constant.u,
 			       expr->consthi);
 		} else if (expr->type->prop & PROPFLOAT) {
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 			printf("%c_%.17g", expr->type->size == 4 ? 's' : 'd', expr->u.constant.f);
 #else
-			fatal("floating-point constants are not supported on Zehnix");
+			fatal("floating-point constants are not supported on Cproc-Linux");
 #endif
 		} else
 			ob_putu(expr->u.constant.u);

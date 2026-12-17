@@ -90,7 +90,7 @@ typedef struct ZE_PACKED_BEGIN {
 /*
  * Dynamic relocation records emitted by the native `ld -shared` and
  * applied by usr/ldso.c (Workstream #4).  The format is the conventional
- * PT_DYNAMIC / DT_RELA table with Zehnix semantics:
+ * PT_DYNAMIC / DT_RELA table with Cproc-Linux semantics:
  *
  *   - r_offset is the link-time virtual address of the storage location;
  *     the run-time location is r_offset + load_bias.

@@ -25,7 +25,7 @@ typedef unsigned long long uintmax_t;
 #endif
 
 /*
- * least/fast widths.  Zehnix has no odd-width arithmetic and no
+ * least/fast widths.  Cproc-Linux has no odd-width arithmetic and no
  * slow-but-small types, so "least" and "fast" are the plain widths --
  * which is what C allows them to be (the only requirement is at least
  * the stated number of bits).

@@ -37,7 +37,7 @@ classify(AClass *a, Typ *t, uint s)
 				break;
 			case Fs:
 			case Fd:
-				/* Zehnix patch: under -no-sse float
+				/* Cproc-Linux patch: under -no-sse float
 				 * fields travel as Kl eightbytes in
 				 * GPRs (abi0 already reclassed scalar
 				 * float temps to Kw/Kl). */
@@ -106,7 +106,7 @@ retr(Ref reg[2], AClass *aret)
 	nr[0] = nr[1] = 0;
 	ca = 0;
 	for (n=0; (uint)n*8<aret->size; n++) {
-		/* Zehnix patch: -no-sse aggregates classify float
+		/* Cproc-Linux patch: -no-sse aggregates classify float
 		 * fields as Kl (see classify), so k is already 0. */
 		k = amd64_nosse ? 0 : KBASE(aret->cls[n]);
 		reg[n] = TMP(retreg[k][nr[k]++]);
@@ -149,7 +149,7 @@ selret(Blk *b, Fn *fn)
 		}
 	} else {
 		k = j - Jretw;
-		/* Zehnix patch: abi0 remaps Jrets/Jretd to
+		/* Cproc-Linux patch: abi0 remaps Jrets/Jretd to
 		 * Jretw/Jretl under -no-sse; keep the float
 		 * spellings on the GPR path defensively. */
 		if (KBASE(k) == 0 || amd64_nosse) {
@@ -182,7 +182,7 @@ argsclass(Ins *i0, Ins *i1, AClass *ac, int op, AClass *aret, Ref *env)
 	for (i=i0, a=ac; i<i1; i++, a++)
 		switch (i->op - op + Oarg) {
 		case Oarg:
-			/* Zehnix patch: under -no-sse every scalar
+			/* Cproc-Linux patch: under -no-sse every scalar
 			 * argument (floats reclassed by abi0) takes
 			 * an integer register. */
 			if (KBASE(i->cls) == 0 || amd64_nosse)
@@ -308,7 +308,7 @@ amd64_sysv_argregs(Ref r, int p[2])
 static Ref
 rarg(int ty, int *ni, int *ns)
 {
-	/* Zehnix patch: under -no-sse float-classed values
+	/* Cproc-Linux patch: under -no-sse float-classed values
 	 * (unreachable after abi0 reclass, kept defensive)
 	 * take GPRs. */
 	if (KBASE(ty) == 0 || amd64_nosse)
@@ -386,7 +386,7 @@ selcall(Fn *fn, Ins *i0, Ins *i1, RAlloc **rap)
 		*rap = ra;
 	} else {
 		ra = 0;
-		/* Zehnix patch: abi0 reclasses float call results
+		/* Cproc-Linux patch: abi0 reclasses float call results
 		 * to Kw/Kl under -no-sse; keep any float spelling
 		 * on the RAX path defensively. */
 		if (KBASE(i1->cls) == 0 || amd64_nosse) {
@@ -405,7 +405,7 @@ selcall(Fn *fn, Ins *i0, Ins *i1, RAlloc **rap)
 	if (!req(R, env))
 		emit(Ocopy, Kl, TMP(RAX), env, R);
 	else if ((ca >> 12) & 1) /* vararg call */
-		/* Zehnix patch: under -no-sse no vector registers
+		/* Cproc-Linux patch: under -no-sse no vector registers
 		 * are used, so AL must be 0 (the xmm save area in
 		 * the callee is skipped by emit.c too). */
 		emit(Ocopy, Kw, TMP(RAX),

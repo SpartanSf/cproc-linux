@@ -208,7 +208,7 @@ limit2(BSet *b1, int k1, int k2, BSet *f)
 	bscopy(b2, b1);
 	bsinter(b1, mask[0]);
 	bsinter(b2, mask[1]);
-	/* Zehnix patch: keep one register of each class free as
+	/* Cproc-Linux patch: keep one register of each class free as
 	 * rega scratch.  Spill's kept set is not the whole story
 	 * for rega: at an instruction rega must also materialize
 	 * the defining temporary at its spill store (and, for a
@@ -329,7 +329,7 @@ merge(BSet *u, Blk *bu, BSet *v, Blk *bv)
 				bsset(u, t);
 }
 
-/* Post-pass spill-slot compaction (Zehnix).
+/* Post-pass spill-slot compaction (Cproc-Linux).
  * slot() above bump-allocates a fresh word (or aligned pair)
  * for every spilled temporary for the whole function and
  * never reuses one.  After the main spill loop has run --

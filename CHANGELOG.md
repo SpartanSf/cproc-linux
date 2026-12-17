@@ -55,8 +55,8 @@ project version remains 0.3.5.
 
 ### Provenance and licensing
 
-- `docs/zehnix-lineage.md` records the unresolved status of the
-  Zehnix-lineage `cpp`, binutils, and minimal headers: no Zehnix license
+- `docs/attribution.md` records the unresolved status of the
+  Cproc-Linux lineage `cpp`, binutils, and minimal headers: no Cproc-Linux license
   file, SPDX identifier, copyright line, or snapshot metadata is present,
   so Cproc-Linux does not relicense those files. `LICENSE`,
   `THIRD_PARTY_NOTICES.md`, and `docs/attribution.md` now state this
@@ -269,7 +269,7 @@ kernel compatibility patches drop from 4 files to 3.
 - New `TYPEINT128` type (`PROPINT128` kept separate from `PROPINT` so
   size≤8 promotion/switch/asm assumptions stay untouched), 16-byte
   alignment, signed and unsigned forms, `__SIZEOF_INT128__=16` predefined
-  in both host and Zehnix driver configs.
+  in both host and Cproc-Linux driver configs.
 - Two-word aggregate value model `{u64 lo, hi}` reusing cproc's aggregate
   ABI: by-value args/returns, asm operands, struct/union members, pointer
   casts, explicit `align 16` in QBE types.
@@ -532,14 +532,14 @@ repository.
 - Forked and integrated cproc (upstream commit
   `d1c53ddf56571573a7025324c8dd5c6d547a4d1f`, ISC) with 22 modified
   upstream source/header files plus Makefile changes and new
-  `asstdin.c`, `config.h`, `x86asm.h`, and `ZEHNIX-PORT.md`. The fork adds
+  `asstdin.c`, `config.h`, `x86asm.h`, and `PORT-NOTES.md`. The fork adds
   volatile IL emission, GNU/C23 extensions (statement expressions,
   `__label__` labels, `__auto_type`, cleanup attributes, packed/FAM/
   transparent-union handling, overflow builtins), inline asm lowering,
-  kernel-oriented code generation and QBE IL extensions, and Zehnix
+  kernel-oriented code generation and QBE IL extensions, and Cproc-Linux
   guest-compatibility patches.
 - Forked and integrated QBE (upstream tag `v1.3`, commit
-  `c0818978acec60ebb6167fade60fb7012cbf20ca`, MIT) with the Zehnix patch
+  `c0818978acec60ebb6167fade60fb7012cbf20ca`, MIT) with the Cproc-Linux patch
   set and later Cproc-Linux changes: `inline.c` optimization passes
   (small-function inliner, pre-SSA loop rotation, SSA peepholes,
   global-address materialization, local list scheduling), kernel-mode
@@ -548,13 +548,13 @@ repository.
   hidden/used/section emission, fixed-register markers, tailcalls, rotate
   folding, i386 backend, and added tests. The tree builds 37 compiled
   sources.
-- Added the standalone Zehnix-lineage `cpp` (`toolchain/cpp/`) with its
+- Added the standalone Cproc-Linux lineage `cpp` (`toolchain/cpp/`) with its
   own command-line driver, dependency generation (`-M`/`-MM`/`-MD`/
   `-MMD`, `-MF`/`-MT`/`-MQ`/`-MP`/`-MG`, `-dM`), host/multiarch include
   search, and preprocessing fixes (including multi-line function-like
   macro invocations and `#include_next`).
 - Added C x86_64/ELF replacement binutils in `toolchain/binutils/`:
-  `as` (Zehnix-lineage dual-architecture AT&T x86/x86-64 ELF assembler),
+  `as` (Cproc-Linux lineage dual-architecture AT&T x86/x86-64 ELF assembler),
   `ld` (minimal GNU-compatible ELF linker for kernel static/relocatable
   links), `ar`, `nm`, `objcopy`, and `readelf`, with minimal headers in
   `toolchain/binutils/inc/`. Version output reports GNU Binutils 2.44 for

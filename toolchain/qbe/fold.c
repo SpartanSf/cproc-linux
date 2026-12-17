@@ -19,7 +19,7 @@ foldint(Con *res, int op, int w, Con *cl, Con *cr)
 	union {
 		int64_t s;
 		uint64_t u;
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		float fs;
 		double fd;
 #endif
@@ -88,7 +88,7 @@ foldint(Con *res, int op, int w, Con *cl, Con *cr)
 	case Oextuh: x = (uint16_t)l.u; break;
 	case Oextsw: x = (int32_t)l.u;  break;
 	case Oextuw: x = (uint32_t)l.u; break;
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 	case Ostosi: x = w ? (int64_t)cl->bits.s : (int32_t)cl->bits.s; break;
 	case Ostoui: x = w ? (uint64_t)cl->bits.s : (uint32_t)cl->bits.s; break;
 	case Odtosi: x = w ? (int64_t)cl->bits.d : (int32_t)cl->bits.d; break;
@@ -129,7 +129,7 @@ foldint(Con *res, int op, int w, Con *cl, Con *cr)
 			}
 		}
 		else if (Ocmps <= op && op <= Ocmps1) {
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 			switch (op - Ocmps) {
 			case Cfle: x = l.fs <= r.fs; break;
 			case Cflt: x = l.fs < r.fs;  break;
@@ -146,7 +146,7 @@ foldint(Con *res, int op, int w, Con *cl, Con *cr)
 #endif
 		}
 		else if (Ocmpd <= op && op <= Ocmpd1) {
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 			switch (op - Ocmpd) {
 			case Cfle: x = l.fd <= r.fd; break;
 			case Cflt: x = l.fd < r.fd;  break;
@@ -172,7 +172,7 @@ foldint(Con *res, int op, int w, Con *cl, Con *cr)
 static void
 foldflt(Con *res, int op, int w, Con *cl, Con *cr)
 {
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 	float xs, ls, rs;
 	double xd, ld, rd;
 
@@ -221,7 +221,7 @@ foldflt(Con *res, int op, int w, Con *cl, Con *cr)
 	}
 #else
 	(void)res; (void)op; (void)w; (void)cl; (void)cr;
-	die("floating-point constant folding is not supported on Zehnix");
+	die("floating-point constant folding is not supported on Cproc-Linux");
 #endif
 }
 
@@ -331,7 +331,7 @@ foldref(Fn *fn, Ins *i)
 	Ref rr;
 	Con *cl, *cr;
 
-	/* Zehnix patch: never fold a volatile access */
+	/* Cproc-Linux patch: never fold a volatile access */
 	if (i->vol)
 		return R;
 	if (rtype(i->to) != RTmp)

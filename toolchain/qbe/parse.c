@@ -54,7 +54,7 @@ enum Token {
 	Talloc1,
 	Talloc2,
 
-	Tvolatile, /* Zehnix patch: not in kwmap/lexh, see lex() */
+	Tvolatile, /* Cproc-Linux patch: not in kwmap/lexh, see lex() */
 	Tused,
 	Tweak,
 	Thidden,
@@ -177,7 +177,7 @@ static char *inpath;
 static int thead;
 static struct {
 	char chr;
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 	double fltd;
 	float flts;
 #endif
@@ -261,14 +261,14 @@ getint(void)
 }
 
 #ifdef _USERLAND
-/* Zehnix patch: scan a "_<decimal>" float token after an
+/* Cproc-Linux patch: scan a "_<decimal>" float token after an
  * 's'/'d' class letter without fscanf/strtod (absent from
- * Zehnix libc).  Returns 1 and stores the value on success.
+ * Cproc-Linux libc).  Returns 1 and stores the value on success.
  * The conversion is a plain decimal accumulation; it is
  * exact for the short literals front ends emit, but is
  * not a correctly-rounded strtod for very long inputs. */
 static int
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 scanflt(double *out)
 #else
 scanflt(void)
@@ -276,7 +276,7 @@ scanflt(void)
 {
 	char buf[64];
 	int i, c, neg, expneg, ex, ndig, seenexp, expdig, over;
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 	double v, frac;
 #endif
 
@@ -342,7 +342,7 @@ scanflt(void)
 	buf[i] = 0;
 	if (over || !ndig || (seenexp && !expdig))
 		return 0;
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 	i = 0;
 	neg = 0;
 	if (buf[i] == '-' || buf[i] == '+')
@@ -353,7 +353,7 @@ scanflt(void)
 		i++;
 	}
 	/* No floating literals: the target cproc-qbe is built
-	 * with ZEHNIX_NO_FLOAT and rejects them (see
+	 * with CPROC_NO_FLOAT and rejects them (see
 	 * usr/toolchain/cproc/util.c).  Start frac at one and
 	 * divide by the integer ten for each fractional digit;
 	 * integer constants convert to double, as in the
@@ -390,7 +390,7 @@ scanflt(void)
 	 * scan) is preserved verbatim so plain s/d keywords
 	 * still fall through to the Alpha path in lex(); a
 	 * numeric s_/d_ literal is rejected loudly here. */
-	err("floating-point literals are not supported on Zehnix");
+	err("floating-point literals are not supported on Cproc-Linux");
 	return 0;
 #endif
 }
@@ -426,9 +426,9 @@ lex(void)
 		return Tplus;
 	case 's':
 #ifdef _USERLAND
-		/* Zehnix libc has no fscanf/strtof: scan the
+		/* Cproc-Linux libc has no fscanf/strtof: scan the
 		 * float text by hand (see scanflt below). */
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		if (!scanflt(&tokval.fltd))
 			break;
 		tokval.flts = (float)tokval.fltd;
@@ -443,7 +443,7 @@ lex(void)
 		return Tflts;
 	case 'd':
 #ifdef _USERLAND
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		if (!scanflt(&tokval.fltd))
 			break;
 #else
@@ -517,7 +517,7 @@ Alpha:
 	if (t != Txxx) {
 		return t;
 	}
-	/* Zehnix patch: `volatile' keyword for load/store.
+	/* Cproc-Linux patch: `volatile' keyword for load/store.
 	 * Matched by string here rather than through lexh[]
 	 * (upstream's perfect-hash table has no free slot
 	 * guaranteed for a new keyword). */
@@ -645,21 +645,21 @@ parseref(void)
 		c.bits.i = tokval.num;
 		break;
 	case Tflts:
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		c.type = CBits;
 		c.bits.s = tokval.flts;
 		c.flt = 1;
 #else
-		die("floating-point constants are not supported on Zehnix");
+		die("floating-point constants are not supported on Cproc-Linux");
 #endif
 		break;
 	case Tfltd:
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		c.type = CBits;
 		c.bits.d = tokval.fltd;
 		c.flt = 2;
 #else
-		die("floating-point constants are not supported on Zehnix");
+		die("floating-point constants are not supported on Cproc-Linux");
 #endif
 		break;
 	default:
@@ -956,7 +956,7 @@ parseline(PState ps)
 			k = Kw;
 		goto Ins;
 	}
-	/* Zehnix patch: optional `volatile' keyword right
+	/* Cproc-Linux patch: optional `volatile' keyword right
 	 * after any load/store opcode (including the loadw/
 	 * loadl/loads/loadd aliases), e.g.
 	 *   %a =w loadsw volatile %b
@@ -1415,16 +1415,16 @@ parsedat(void cb(Dat *), Lnk *lnk)
 			d.isref = 0;
 			memset(&d.u, 0, sizeof d.u);
 			if (t == Tflts)
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 				d.u.flts = tokval.flts;
 #else
-				die("floating-point constants are not supported on Zehnix");
+				die("floating-point constants are not supported on Cproc-Linux");
 #endif
 			else if (t == Tfltd)
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 				d.u.fltd = tokval.fltd;
 #else
-				die("floating-point constants are not supported on Zehnix");
+				die("floating-point constants are not supported on Cproc-Linux");
 #endif
 			else if (t == Tint)
 				d.u.num = tokval.num;
@@ -1741,7 +1741,7 @@ printcon(Con *c, FILE *f)
 			fprintf(f, "%+"PRIi64, c->bits.i);
 		break;
 	case CBits:
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		if (c->flt == 1)
 			fprintf(f, "s_%f", c->bits.s);
 		else if (c->flt == 2)
@@ -1750,7 +1750,7 @@ printcon(Con *c, FILE *f)
 			fprintf(f, "%"PRIi64, c->bits.i);
 #else
 		/* Debug printer only: flt constants cannot be
-		 * created under ZEHNIX_NO_FLOAT, so show raw bits. */
+		 * created under CPROC_NO_FLOAT, so show raw bits. */
 		if (c->flt == 1)
 			fprintf(f, "s_0x%x", (uint32_t)c->bits.i);
 		else if (c->flt == 2)
@@ -1861,7 +1861,7 @@ printfn(Fn *fn, FILE *f)
 			}
 			assert(optab[i->op].name);
 			fprintf(f, "%s", optab[i->op].name);
-			/* Zehnix patch: reproduce `volatile' */
+			/* Cproc-Linux patch: reproduce `volatile' */
 			if (i->vol && (isload(i->op) || isstore(i->op)))
 				fprintf(f, " volatile");
 			if (req(i->to, R))

@@ -10,7 +10,7 @@ objdir=.
 
 # Optional out-of-tree host configuration (tools/build-toolchain.sh).
 # When set, config.h includes this generated file instead of the
-# vendored Zehnix guest configuration.
+# vendored Cproc-Linux guest configuration.
 CPROC_HOST_CONFIG ?=
 ifneq ($(strip $(CPROC_HOST_CONFIG)),)
 CPROC_HOSTCPPFLAGS = -DCPROC_HOST_CONFIG_PATH='"$(CPROC_HOST_CONFIG)"'

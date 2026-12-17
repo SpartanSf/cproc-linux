@@ -220,7 +220,7 @@ assoccon(Fn *fn, Blk *b, Ins *i1)
 	if ((i1->cls == Kl  && c.bits.i < 0)
 	|| (i1->cls == Kw && (int32_t)c.bits.i < 0)) {
 		fail = negcon(i1->cls, &c);
-		(void)fail; /* Zehnix: assert-only use */
+		(void)fail; /* Cproc-Linux: assert-only use */
 		assert(fail == 0);
 		op = Osub;
 	}
@@ -296,7 +296,7 @@ dedupins(Fn *fn, Blk *b, Ins *i)
 	Ins *i1;
 
 	normins(fn, i);
-	/* Zehnix patch: loads/stores are already pinned and
+	/* Cproc-Linux patch: loads/stores are already pinned and
 	 * hence never CSE'd here; the explicit vol check
 	 * keeps volatile accesses out of the GVN table (and
 	 * out of copyref/foldref below) even if they ceased

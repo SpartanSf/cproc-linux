@@ -5,7 +5,7 @@
  * Portable spelling for on-disk "packed" structures.
  *
  * The GNU attribute has two accepted placements and the two compilers
- * that build Zehnix in-guest disagree about which:
+ * that build Cproc-Linux in-guest disagree about which:
  *
  *   GCC / clang / cproc:  struct __attribute__((packed)) s { ... };
  *   pcc (usr/toolchain):  struct s { ... } __attribute__((packed));
@@ -19,7 +19,7 @@
  *
  * The default is the GCC/cproc tag-position form; the pcc path defines
  * ZE_PACKED_AT_END (the in-guest `cc` shim adds it when
- * ZEHNIX_CC_IMPL=pcc) to move the attribute after the brace instead.
+ * CPROC_CC_IMPL=pcc) to move the attribute after the brace instead.
  */
 #if defined(ZE_PACKED_AT_END)
 #define ZE_PACKED_BEGIN

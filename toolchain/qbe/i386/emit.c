@@ -1,6 +1,6 @@
 #include "all.h"
 
-/* Zehnix patch: i386 (AT&T syntax, GNU as) emitter.
+/* Cproc-Linux patch: i386 (AT&T syntax, GNU as) emitter.
  *
  * Frame layout (always a frame pointer, %ebp):
  *
@@ -18,7 +18,7 @@
  * the only widths emitted here are 4 bytes (and sub-word
  * moves for load/store/ext of bytes and shorts).
  *
- * Zehnix patch: volatile is optimizer-level only.
+ * Cproc-Linux patch: volatile is optimizer-level only.
  * Volatile loads/stores emit the plain mov instructions
  * below, exactly like non-volatile ones.
  */
@@ -654,7 +654,7 @@ emitins(Ins i, E *e)
 	case Oextsb:
 	case Oextub:
 	case Ostoreb:
-		/* Zehnix patch: in 32-bit mode the low byte
+		/* Cproc-Linux patch: in 32-bit mode the low byte
 		 * of %esi/%edi/%ebp/%esp has no encoding
 		 * (%sil etc. need REX); route byte sources
 		 * in those registers through %eax (saved
@@ -663,7 +663,7 @@ emitins(Ins i, E *e)
 		 * is discarded instead of restored. */
 		if (isreg(i.arg[0]) && badbyte(i.arg[0])) {
 			if (i.op == Ostoreb) {
-				/* Zehnix patch: the scratch reg
+				/* Cproc-Linux patch: the scratch reg
 				 * must not be the destination
 				 * Mem's base/index reg (%eax
 				 * clobbered an %eax-based store
@@ -704,7 +704,7 @@ emitins(Ins i, E *e)
 		}
 		/* fall through */
 	case Osub:
-		/* Zehnix patch (mirrors amd64/emit.c): when
+		/* Cproc-Linux patch (mirrors amd64/emit.c): when
 		 * the destination register already holds
 		 * arg[1], compute arg[0]-arg[1] as
 		 * arg[1] negated plus arg[0] instead of the
@@ -723,7 +723,7 @@ emitins(Ins i, E *e)
 	case Oshl:
 	case Oshr:
 	case Osar:
-		/* Zehnix patch: a register-count shift
+		/* Cproc-Linux patch: a register-count shift
 		 * whose destination is %ecx itself (the
 		 * count register) cannot go through the
 		 * 2-address form: loading arg[0] into %ecx
@@ -790,7 +790,7 @@ emitins(Ins i, E *e)
 			break;
 		}
 		if (i.op == Omul) {
-			/* Zehnix patch: the guest assembler
+			/* Cproc-Linux patch: the guest assembler
 			 * mis-encodes two-operand imull with
 			 * an immediate source (as.c emits
 			 * 0F AF with a disp32 mem operand:
@@ -1016,7 +1016,7 @@ i386_emitfn(Fn *fn, FILE *f)
 }
 
 /* 64-bit unsigned div/mod helpers, emitted by the backend
- * itself (the Zehnix libc has no __udivdi3 family).
+ * itself (the Cproc-Linux libc has no __udivdi3 family).
  * Calling convention (internal): dividend low/high and
  * divisor low/high pushed right-to-left on the stack
  * (cdecl), result (quotient for udiv, remainder for mod)

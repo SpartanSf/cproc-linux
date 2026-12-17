@@ -1,13 +1,13 @@
-# QBE vendored into Zehnix — port notes
+# QBE vendored into Cproc-Linux — port notes
 
 > **Cproc-Linux 0.2.0 note.** This tree is maintained as part of
 > **Cproc-Linux** (machine name `cproc-linux`, version `0.2.0`); the compiler
 > wrapper reports `cproc-linux 0.2.0 (x86_64-linux-gnu) [cproc + QBE]`. The
-> original Zehnix port notes below are preserved for attribution and lineage
+> original Cproc-Linux port notes below are preserved for attribution and lineage
 > context. See `docs/branding.md`, `docs/attribution.md`, and
 > `docs/architecture.md`.
 
-This tree is a vendored copy of QBE with Zehnix patches and later Cproc-Linux
+This tree is a vendored copy of QBE with Cproc-Linux patches and later Cproc-Linux
 fork additions. It is not a git checkout; do not expect upstream history here.
 
 > **Fork overview.** The original port notes below are retained as lineage
@@ -43,17 +43,17 @@ fork additions. It is not a git checkout; do not expect upstream history here.
   `config.h` is a checked-in QBE target selection default, not a
   generated host artifact.
 
-This tree carries the original Zehnix patches on top of v1.3:
+This tree carries the original Cproc-Linux patches on top of v1.3:
 
 1. `volatile` load/store support in the IL (details below).
 2. A new `i386` backend (`-t i386`, directory `i386/`).
-3. Guest-build compatibility for Zehnix libc (`_USERLAND`
+3. Guest-build compatibility for Cproc-Linux libc (`_USERLAND`
    guards in `all.h`/`main.c`/`parse.c`, and -Werror nits).
 4. Two generic fixes required by (1):
    `emiti()` now copies whole `Ins` values, and `rega.c`
    never drops a volatile instruction as dead.
 
-Later fork additions are not documented as Zehnix patches here; see
+Later fork additions are not documented as Cproc-Linux patches here; see
 `docs/attribution.md` and `docs/architecture.md` for the current fork scope,
 along with `docs/status.md` for release limitations.
 
@@ -81,7 +81,7 @@ optimizer-level property only.
 * `all.h`: `Ins` gains a trailing `uint vol:1` bitfield
   (after `arg[2]`, so positional initializers elsewhere are
   unaffected; those were converted to designated initializers
-  to silence `-Wmissing-field-initializers` under Zehnix
+  to silence `-Wmissing-field-initializers` under Cproc-Linux
   `-Werror`).
 * `parse.c`: new `Tvolatile` token (string-matched in `lex()`
   rather than through the perfect-hash table), consumed
@@ -109,7 +109,7 @@ optimizer-level property only.
   volatile accesses; comments mark the load/store emit sites.
 
 * Tests: `test/volatile.ssa` (upstream harness format),
-  plus host checks in ZEHNIX-PORT test notes below: an unused
+  plus host checks in PORT-NOTES test notes below: an unused
   volatile load and a volatile store sequence survive into
   the emitted asm on both amd64 and i386 (verified by
   inspecting `-t amd64_sysv` / `-t i386` output), and the
@@ -147,7 +147,7 @@ written against the simpler rv64 shape where possible.
 
 ### Calling convention (cdecl, all-stack)
 
-Matches the Zehnix pcc i386 userland convention (prototype-
+Matches the Cproc-Linux pcc i386 userland convention (prototype-
 width stack slots, caller cleans):
 
 * **All** arguments go on the stack, left to right; the
@@ -224,7 +224,7 @@ shifts by register on `l`, int cast to `l`.
 in, `%eax:%edx` out; bitwise shift-subtract, zero divisor
 yields 0).  Signed forms do abs-value fixups around the
 unsigned helper in w-code.  These helpers are emitted by
-this backend itself — **never** libc libcalls.  (Zehnix
+this backend itself — **never** libc libcalls.  (Cproc-Linux
 libc has no `__udivdi3` family; verified in `usr/lib/libc`.)
 The helpers are printed once by `i386_emitfin()` when any
 `l` div/rem was selected (`i386_usediv`).
@@ -246,12 +246,12 @@ i386.  Slot-base addresses fold `%ebp+disp` correctly.
 
 ## Guest-build compatibility (`_USERLAND`)
 
-Zehnix libc gaps found by compiling the QBE sources (now 37 with
+Cproc-Linux libc gaps found by compiling the QBE sources (now 37 with
 `inline.c`) with the exact Makefile `USER_CFLAGS` for x86_64 and i386
 (both now compile warning-free; see below).  Guarded fixes,
 all inside this tree and inert on host builds:
 
-* No `<assert.h>` / `__assert_fail` in Zehnix libc:
+* No `<assert.h>` / `__assert_fail` in Cproc-Linux libc:
   `all.h` defines `assert(x)` away under `_USERLAND`
   (assertions compiled out in the guest build).
 * No `<inttypes.h>`: `all.h` supplies `PRIi64/PRId64/PRIu64/
@@ -266,13 +266,13 @@ all inside this tree and inert on host builds:
   (i386 float codegen is rejected anyway; this only matters
   for amd64-target output produced by a guest qbe.)
 * `-Werror` nits fixed in-tree (these are upstream v1.3
-  warnings under Zehnix flags): K&R-style `()` definitions
+  warnings under Cproc-Linux flags): K&R-style `()` definitions
   in `parse.c`/`rega.c` -> `(void)`; strict-aliasing cast
   in `emit.c`; maybe-uninitialized diagnostics in `gcm.c`
   and `rv64/isel.c`; assert-only variables/parameters in
   `gcm.c`/`gvn.c`/`rega.c` annotated `(void)`.
 
-Link check against the built Zehnix libc (`crt0.o` +
+Link check against the built Cproc-Linux libc (`crt0.o` +
 `libc.a`, `usr/user.ld`, `-nostdlib`):
 
 * x86_64 `qbe.elf`: **links clean**.
@@ -280,7 +280,7 @@ Link check against the built Zehnix libc (`crt0.o` +
   emitted by the *host* compiler for 64-bit constant/variable
   division inside QBE itself (`fold.c`, and `arm64/abi.c`
   typclass): `__udivdi3`, `__umoddi3`, `__moddi3`,
-  `__divdi3`.  Zehnix i386 libc has no libgcc helpers.
+  `__divdi3`.  Cproc-Linux i386 libc has no libgcc helpers.
   The parent integration must supply these four helpers in
   libc (or accept x86_64-only guest qbe.elf).  This is a
   property of building QBE *for* i386, unrelated to the
@@ -307,7 +307,7 @@ Link check against the built Zehnix libc (`crt0.o` +
 * Volatile asm check: unused `loadsw volatile` + `load
   volatile` + `storew volatile` all present in emitted
   asm for `-t amd64_sysv` and `-t i386`.
-* Zehnix compile check: all 37 current sources with exact
+* Cproc-Linux compile check: all 37 current sources with exact
   x86_64 and i386 `USER_CFLAGS` (see Guest-build above).
 
 ## Parent integration (Makefile wiring outline)

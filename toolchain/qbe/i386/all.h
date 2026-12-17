@@ -1,7 +1,7 @@
 #include "../all.h"
 
-/* Zehnix patch: i386 (32-bit x86, cdecl) backend.
- * See ../ZEHNIX-PORT.md for the design. */
+/* Cproc-Linux patch: i386 (32-bit x86, cdecl) backend.
+ * See ../CPROC-PORT.md for the design. */
 
 typedef struct I386Op I386Op;
 

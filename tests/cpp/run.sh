@@ -147,14 +147,14 @@ cd "$saved_cwd" || exit 1
 mkdir -p "$TMP/fakesys"
 printf '#define FAKESYS 1\n' >"$TMP/fakesys/sysh.h"
 printf '#include <sysh.h>\nint s = FAKESYS;\n' >"$TMP/needsys.c"
-if ZEHNIX_CPP_SYSINC="$TMP/fakesys" "$CPP" -E -P "$TMP/needsys.c" \
+if CPROC_CPP_SYSINC="$TMP/fakesys" "$CPP" -E -P "$TMP/needsys.c" \
 	>"$TMP/ns.out" 2>"$TMP/ns.err" &&
    grep -q 'int s = 1;' "$TMP/ns.out"; then
 	note_pass "system include dir searched by default"
 else
 	note_fail "system include dir not searched"
 fi
-if ZEHNIX_CPP_SYSINC="$TMP/fakesys" "$CPP" -nostdinc -E -P \
+if CPROC_CPP_SYSINC="$TMP/fakesys" "$CPP" -nostdinc -E -P \
 	"$TMP/needsys.c" >"$TMP/ns2.out" 2>"$TMP/ns2.err"; then
 	note_fail "-nostdinc still searched the system dir"
 else
@@ -192,9 +192,9 @@ printf '#include "h.h"\n' >"$TMP/quo.c"
 run_pair "-iquote ignored for angle" "$TMP/ang.c" -iquote "$TMP/q" -I "$TMP/i"
 run_pair "-iquote used for quoted" "$TMP/quo.c" -iquote "$TMP/q" -I "$TMP/i"
 run_pair "-I before -isystem" "$TMP/ang.c" -isystem "$TMP/s" -I "$TMP/i"
-# "standard" dir for cpp via ZEHNIX_CPP_SYSINC; -isystem is the GCC
+# "standard" dir for cpp via CPROC_CPP_SYSINC; -isystem is the GCC
 # equivalent, and both put -idirafter last.
-if ZEHNIX_CPP_SYSINC="$TMP/s" "$CPP" -E -P -idirafter "$TMP/a" \
+if CPROC_CPP_SYSINC="$TMP/s" "$CPP" -E -P -idirafter "$TMP/a" \
 	"$TMP/ang.c" 2>/dev/null | grep -q FROM_SYS; then
 	note_pass "-idirafter after system dirs"
 else

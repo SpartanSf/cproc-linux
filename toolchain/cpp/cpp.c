@@ -1,5 +1,5 @@
 /*
- * Zehnix C Preprocessor (the cproc driver's preprocessor).
+ * Cproc-Linux C Preprocessor (the cproc driver's preprocessor).
  *
  * Goal 36 fragility audit (see GOAL36-NOTES.md): the macro table is
  * dynamically grown (it was a fixed 512 entries that sys/main.c
@@ -2896,7 +2896,7 @@ static void process_file(const char *path, int depth, struct sbuf *out,
                 fprintf(stderr, "cpp: warning: #warning %s\n", s);
             } else if (strcmp(dir_kw, "pragma") == 0) {
                 /* #pragma is accepted and ignored (no pragmas affect
-                 * codegen in the Zehnix dialect today). */
+                 * codegen in the Cproc-Linux dialect today). */
             }
             sb_addc(out, '\n');
             /* Keep the output line count equal to the physical input, even
@@ -3063,7 +3063,7 @@ char *cpp_preprocess(const char *path, const struct cpp_opts *opts)
     char *no_params[MAX_PARAMS];
     char *one_param[MAX_PARAMS];
     cpp_counter = 0;
-    define_macro("__ZEHNIX__", 0, 0, 0, no_params, "1");
+    define_macro("__CPROC__", 0, 0, 0, no_params, "1");
     define_macro("__STDC__", 0, 0, 0, no_params, "1");
     /* GCC spellings of the C99 __func__ predefined identifier. */
     define_macro("__FUNCTION__", 0, 0, 0, no_params, "__func__");

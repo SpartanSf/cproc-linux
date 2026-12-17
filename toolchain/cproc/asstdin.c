@@ -1,11 +1,11 @@
-/* Zehnix patch: stdin-capable front-end for Zehnix /bin/as.
+/* Cproc-Linux patch: stdin-capable front-end for Cproc-Linux /bin/as.
  *
  * The cproc driver pipes assembler source on stdin and passes "-"
- * as the input file to its assemblecmd.  Zehnix as(1) takes a file
+ * as the input file to its assemblecmd.  Cproc-Linux as(1) takes a file
  * argument only (and rejects "-"), so the driver's assemblecmd is
  * this wrapper (/bin/cproc-as), which slurps stdin to a temp file
  * when needed and forwards to /bin/as -64 (or -32 when the cproc
- * driver passes -m32, Zehnix patch).  With a real filename it
+ * driver passes -m32, Cproc-Linux patch).  With a real filename it
  * is a transparent pass-through.
  *
  * usage: cproc-as [-o out] [file|-]
@@ -47,7 +47,7 @@ int main(int argc, char **argv)
 {
 	const char *out = NULL;
 	const char *in = NULL;
-	/* Zehnix patch: assembly mode, selected by the driver's -32/-64
+	/* Cproc-Linux patch: assembly mode, selected by the driver's -32/-64
 	 * (appended on -m32/-m64; see driver.c case 'm').  Default -64
 	 * preserves the historical x86_64-only behaviour. */
 	const char *mode = "-64";
@@ -66,7 +66,7 @@ int main(int argc, char **argv)
 			mode = "-32";
 		} else if (strcmp(argv[i], "-mriscv") == 0 ||
 			   strcmp(argv[i], "--mriscv") == 0) {
-			/* Zehnix patch (stage S6): the cproc driver's
+			/* Cproc-Linux patch (stage S6): the cproc driver's
 			 * -mriscv arm appends this to the assemble
 			 * stage (driver.c case 'm'); forward it to
 			 * /bin/as (as.c opt_riscv backend), mirroring

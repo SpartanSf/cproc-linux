@@ -83,7 +83,7 @@ fixarg(Ref *r, int k, Ins *i, Fn *fn)
 	s = rslot(r0, fn);
 	op = i ? i->op : Ocopy;
 	if (KBASE(k) == 1 && rtype(r0) == RCon) {
-		/* Zehnix patch: abi0 soft-float lowering must
+		/* Cproc-Linux patch: abi0 soft-float lowering must
 		 * have reclassed every float operand; never fall
 		 * back to the FP constant pool under -no-sse. */
 		if (amd64_nosse)
@@ -1219,7 +1219,7 @@ sel(Ins i, Num *tn, Fn *fn)
 	int x, j, k, kc, sh, swap;
 	Ins *i0, *i1;
 
-	/* Zehnix patch: never drop a volatile access here,
+	/* Cproc-Linux patch: never drop a volatile access here,
 	 * even with an unused result. */
 	if (!i.vol && !iscprocasm(i.op) && rtype(i.to) == RTmp)
 	if (!isreg(i.to) && !isreg(i.arg[0]) && !isreg(i.arg[1]))
@@ -1236,7 +1236,7 @@ sel(Ins i, Num *tn, Fn *fn)
 		selasm(i, tn, fn);
 		return;
 	}
-	/* Zehnix patch: -no-sse lowering in abi0 must leave no
+	/* Cproc-Linux patch: -no-sse lowering in abi0 must leave no
 	 * float-classed instruction for isel. */
 	if (amd64_nosse && KBASE(k) == 1)
 		die("-no-sse: floating-point instruction '%s' reached isel",

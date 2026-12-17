@@ -69,7 +69,7 @@ C_MULTIARCH_INC=$(c_escape "$MULTIARCH_INC")
     -DCPROC_VERSION="\"$VERSION\"" \
     -o "$ROOT/tools/cc-cproc" "$ROOT/tools/cc-cproc.c"
 
-# --- preprocessor (Zehnix cpp.c) ---
+# --- preprocessor (Cproc-Linux cpp.c) ---
 "$CC" -O2 -g -Wall -Wextra -I"$SRC/cpp" \
     -DCPROC_MULTIARCH_INC="\"$C_MULTIARCH_INC\"" \
     -o "$BUILD/bin/cpp" \
@@ -77,7 +77,7 @@ C_MULTIARCH_INC=$(c_escape "$MULTIARCH_INC")
 
 # --- cproc driver + frontend ---
 # Generate the host config out of tree; keep toolchain/cproc/config.h as
-# the vendored Zehnix guest configuration.
+# the vendored Cproc-Linux guest configuration.
 HOSTCONFIG="$BUILD/obj/cproc/config.h"
 sed -e "s#@BUILD@#$(sed_escape "$BUILD")#g" \
     -e "s#@AS@#$(sed_escape "$AS")#g" \

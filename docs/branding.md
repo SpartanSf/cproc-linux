@@ -100,26 +100,14 @@ Usage guidelines:
   light wordmark variant derived from Paper/Mist/Teal/Amber; do not place
   the Ink text directly on dark surfaces.
 - Do not use the Cproc-Linux wordmark or mark to imply endorsement by
-  upstream cproc, QBE, or Zehnix authors.
+  upstream cproc or QBE authors.
 
-## Upstream and Zehnix lineage
+## Upstream
 
-Cproc-Linux stands on three lineages and credits each in
-[attribution.md](attribution.md), [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md),
-and the preserved component license files:
-
-- **cproc** — C compiler frontend by Michael Forney (ISC); upstream
-  commit `d1c53ddf56571573a7025324c8dd5c6d547a4d1f`.
-- **QBE** — compiler backend by Quentin Carbonneaux (MIT); upstream tag
-  `v1.3`, commit `c0818978acec60ebb6167fade60fb7012cbf20ca`.
-- **Zehnix** — the source of the original cproc/QBE port patches, the
-  standalone `cpp`, and the replacement binutils lineage (`as`, `ld`, `ar`,
-  and accompanying minimal tooling), plus several tools, tests, and
-  design decisions. Zehnix attribution is preserved in source comments
-  and in `toolchain/cproc/ZEHNIX-PORT.md` and
-  `toolchain/qbe/ZEHNIX-PORT.md`; no separate top-level Zehnix license was
-  present in the referenced snapshot, so this project does not assert a
-  replacement license for Zehnix-originated files.
+Cproc-Linux is built on upstream cproc (ISC) and QBE (MIT); their license
+files are preserved in the component directories. See
+[attribution.md](attribution.md) and
+[../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 Branding should make the Cproc-Linux identity clear while keeping the
-upstream cproc, QBE, and Zehnix names and license notices intact.
+upstream cproc and QBE names and license notices intact.

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build a Linux kernel tree with the Cproc-Linux cproc/QBE toolchain for both
-# target C and host tools, without invoking host GCC.  (Zehnix lineage:
-# cproc/QBE port and replacement binutils originated in the Zehnix tree.)
+# target C and host tools, without invoking host GCC.  (Cproc-Linux lineage:
+# cproc/QBE port and replacement binutils originated in the Cproc-Linux tree.)
 #
 # Usage: tools/build-kernel.sh <kernel-tree> [make arguments...]
 # Example: tools/build-kernel.sh /tmp/linux-scratch bzImage

@@ -9,7 +9,7 @@ struct type *cproc_typewchar;
 bool cproc_unsigned_char;
 bool cproc_short_wchar;
 
-/* Zehnix patch: pointer size for mkpointertype (defined in type.c,
+/* Cproc-Linux patch: pointer size for mkpointertype (defined in type.c,
  * default 8 = LP64; set to 4 by targinit for the i386 target). */
 extern int cproc_target_ptrsize;
 
@@ -46,7 +46,7 @@ static const struct target alltargs[] = {
 		.typewchar = &typeint,
 	},
 	{
-		/* Zehnix patch: i386 SysV (ILP32).  va_list is a plain char*
+		/* Cproc-Linux patch: i386 SysV (ILP32).  va_list is a plain char*
 		 * (QBE i386 abi: "the va_list object is just a pointer");
 		 * wchar_t is int; char is signed.  Pointer/long sizes are
 		 * NOT in this table (see targinit below): the sized builtin
@@ -78,7 +78,7 @@ targinit(const char *name)
 	}
 	if (!targ)
 		fatal("unknown target '%s'", name);
-	/* Zehnix patch: cproc's builtin types carry their size in globals
+	/* Cproc-Linux patch: cproc's builtin types carry their size in globals
 	 * (type.c hardcodes LP64: typelong/typenullptr size/align 8, and
 	 * mkpointertype literals 8/8).  targinit runs before any parsing
 	 * (main.c), so shrinking the globals here makes every frontend

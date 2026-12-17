@@ -384,7 +384,7 @@ emit(int op, int k, Ref to, Ref arg0, Ref arg1)
 void
 emiti(Ins i)
 {
-	/* Zehnix patch: copy the whole Ins (including the
+	/* Cproc-Linux patch: copy the whole Ins (including the
 	 * volatile flag) instead of rebuilding it from
 	 * fields via emit(), which would drop vol. */
 	if (curi == insb)

@@ -1,7 +1,7 @@
 #include "all.h"
 #include <limits.h>
 
-/* Zehnix patch: i386 instruction selection.
+/* Cproc-Linux patch: i386 instruction selection.
  *
  * Design (v1):
  *
@@ -154,7 +154,7 @@ hneedmark(Ref r)
 static int
 hidead(Ref tv)
 {
-	/* Zehnix patch: Kl guard is load-bearing for Kd --
+	/* Cproc-Linux patch: Kl guard is load-bearing for Kd --
 	 * hineed never marks Kd temps, so without it hidead(Kd)
 	 * would always read true and pairbin-shaped paths would
 	 * silently drop the hi half.  Kd must never take a
@@ -423,7 +423,7 @@ selpaircmp(Ins i, int cc)
 		pairlt(0, res, alo, ahi, blo, bhi);
 		break;
 	case Ciuge:
-		/* Zehnix patch: a>=b is !(a<b): pairlt must
+		/* Cproc-Linux patch: a>=b is !(a<b): pairlt must
 		 * NOT swap operands here (swapped+xor gives
 		 * a<=b -- miscompiled every Kl uge/sge check:
 		 * summarize_mmap len>=1024 and mark_range_free
@@ -444,7 +444,7 @@ selpaircmp(Ins i, int cc)
 		pairlt(1, res, alo, ahi, blo, bhi);
 		break;
 	case Cisge:
-		/* Zehnix patch: see Ciuge above (a>=b signed
+		/* Cproc-Linux patch: see Ciuge above (a>=b signed
 		 * is !(a<b); swapped+xor gave a<=b) */
 		ew(Oxor, i.to, res, getcon(1, curf));
 		pairlt(1, res, alo, ahi, blo, bhi);
@@ -479,7 +479,7 @@ helpercon(const char *name)
 
 /* external (libc) helper symbol: unquoted name, sym.type=0
  * (SGlo) so emit.c prints a plain direct call with no @plt;
- * Zehnix guest binaries link libc.a statically */
+ * Cproc-Linux guest binaries link libc.a statically */
 static Ref
 extcon(const char *name)
 {
@@ -635,7 +635,7 @@ selpairdivmod(Ins i, int isrem, int issigned)
 	dhi = pairhi[i.to.val];
 	hname = isrem ? ".Lqbe_umoddi3" : ".Lqbe_udivdi3";
 	base = ntmpw();
-	/* Zehnix patch: the dividend and divisor sign
+	/* Cproc-Linux patch: the dividend and divisor sign
 	 * masks must be distinct temporaries -- sharing
 	 * one made xor(maskn,maskd) always zero, so
 	 * signed div/rem never applied the sign fixup
@@ -755,7 +755,7 @@ matchrec(Ref r, Addr *a, int depth)
 			return matchrec(d->arg[0], a, depth+1)
 			&& matchrec(d->arg[1], a, depth+1);
 		case Ocopy:
-			/* Zehnix patch: never fold an address
+			/* Cproc-Linux patch: never fold an address
 			 * through a copy from a register.  ABI
 			 * lowering defines Kl temps by copies
 			 * from %eax/%edx (call results); folding
@@ -1021,7 +1021,7 @@ selpairload(Ins i)
 		ii = ew(Oload, dhi, ahi, R);
 		ii->vol = i.vol;
 		if (needadd) {
-			/* Zehnix patch: never use one Mem
+			/* Cproc-Linux patch: never use one Mem
 			 * object in two instructions (the lo
 			 * load and this add): rega rewrites
 			 * Mem base/index in place, so the
@@ -1061,7 +1061,7 @@ selpairstore(Ins i)
 	int needadd;
 	Ins *ii;
 
-	/* Zehnix patch: storel ins carry cls Kw from the
+	/* Cproc-Linux patch: storel ins carry cls Kw from the
 	 * parser, and copy propagation can substitute a
 	 * Kw temp (e.g. a compare result, zero-extended
 	 * in its register) for the original Kl temp.
@@ -1113,7 +1113,7 @@ selwdiv(Ins i)
 	 * from the unused result register; copy result.
 	 * Emission is the exact reverse.
 	 *
-	 * Zehnix patch (mirrors amd64/isel.c): the dummy
+	 * Cproc-Linux patch (mirrors amd64/isel.c): the dummy
 	 * copy from the unused result register and the
 	 * explicit Osign to=%edx,arg=%eax model the
 	 * implicit %eax/%edx definitions of idiv/cltd
@@ -1634,7 +1634,7 @@ Generic:
 			dest = i.to;
 			/* exec: ecx=cnt; dest = arg0 shift
 			 * count; dummy copy from %ecx.
-			 * Zehnix patch (mirrors amd64): the
+			 * Cproc-Linux patch (mirrors amd64): the
 			 * dummy Ocopy to=R,arg=%ecx, executed
 			 * after the shift, makes rega map %ecx
 			 * before it allocates the shift's %ecx

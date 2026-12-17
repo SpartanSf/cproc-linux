@@ -1,8 +1,8 @@
 #include "all.h"
 
-/* Zehnix patch: i386 cdecl ABI lowering.
+/* Cproc-Linux patch: i386 cdecl ABI lowering.
  *
- * Calling convention (matches the Zehnix pcc i386 userland
+ * Calling convention (matches the Cproc-Linux pcc i386 userland
  * convention: every argument occupies a stack slot, the
  * caller pushes/cleans, the callee returns in registers):
  *

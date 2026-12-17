@@ -10,10 +10,10 @@ enum {
 
 /* Integer bit-pattern decode of a double constant, via the union
  * member .u (no floating-point operation is emitted). These helpers
- * take the raw bits and are live in both host and ZEHNIX_NO_FLOAT
+ * take the raw bits and are live in both host and CPROC_NO_FLOAT
  * builds. NaN decode choice (no contract: the original cast was
  * undefined behaviour, and NaN constants cannot arise under
- * ZEHNIX_NO_FLOAT): mirror x86 -- signed result is the LLONG_MIN
+ * CPROC_NO_FLOAT): mirror x86 -- signed result is the LLONG_MIN
  * bit pattern, unsigned result is 1ull<<63. Inf likewise uses that
  * pattern here, but callers error out on Inf before converting. */
 static unsigned long long
@@ -232,11 +232,11 @@ cast(struct expr *expr)
 
 	t = expr->type;
 	if (t->prop & PROPFLOAT) {
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		if (t->size == 4)
 			expr->u.constant.f = (float)expr->u.constant.f;
 #else
-		fatal("floating-point constant folding is not supported on Zehnix");
+		fatal("floating-point constant folding is not supported on Cproc-Linux");
 #endif
 	} else if (t->prop & PROPINT) {
 		m = 1ull << t->u.arith.width - 1;
@@ -261,10 +261,10 @@ unary(struct expr *expr, enum tokenkind op, struct expr *l)
 	switch (op) {
 	case TSUB:      expr->u.constant.u = -l->u.constant.u; break;
 	case TSUB|F:
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		expr->u.constant.f = -l->u.constant.f;
 #else
-		fatal("floating-point constant folding is not supported on Zehnix");
+		fatal("floating-point constant folding is not supported on Cproc-Linux");
 #endif
 		break;
 	default:
@@ -319,19 +319,19 @@ binary(struct expr *expr, enum tokenkind op, struct expr *l, struct expr *r)
 	case TMUL:
 	case TMUL|S:     expr->u.constant.u = l->u.constant.u * r->u.constant.u; break;
 	case TMUL|F:
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		expr->u.constant.f = l->u.constant.f * r->u.constant.f;
 #else
-		fatal("floating-point constant folding is not supported on Zehnix");
+		fatal("floating-point constant folding is not supported on Cproc-Linux");
 #endif
 		break;
 	case TDIV:       expr->u.constant.u = l->u.constant.u / r->u.constant.u; break;
 	case TDIV|S:     expr->u.constant.i = l->u.constant.i / r->u.constant.i; break;
 	case TDIV|F:
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		expr->u.constant.f = l->u.constant.f / r->u.constant.f;
 #else
-		fatal("floating-point constant folding is not supported on Zehnix");
+		fatal("floating-point constant folding is not supported on Cproc-Linux");
 #endif
 		break;
 	case TMOD:       expr->u.constant.u = l->u.constant.u % r->u.constant.u; break;
@@ -339,19 +339,19 @@ binary(struct expr *expr, enum tokenkind op, struct expr *l, struct expr *r)
 	case TADD:
 	case TADD|S:     expr->u.constant.u = l->u.constant.u + r->u.constant.u; break;
 	case TADD|F:
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		expr->u.constant.f = l->u.constant.f + r->u.constant.f;
 #else
-		fatal("floating-point constant folding is not supported on Zehnix");
+		fatal("floating-point constant folding is not supported on Cproc-Linux");
 #endif
 		break;
 	case TSUB:
 	case TSUB|S:     expr->u.constant.u = l->u.constant.u - r->u.constant.u; break;
 	case TSUB|F:
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		expr->u.constant.f = l->u.constant.f - r->u.constant.f;
 #else
-		fatal("floating-point constant folding is not supported on Zehnix");
+		fatal("floating-point constant folding is not supported on Cproc-Linux");
 #endif
 		break;
 	case TSHL:
@@ -367,55 +367,55 @@ binary(struct expr *expr, enum tokenkind op, struct expr *l, struct expr *r)
 	case TLESS:      expr->u.constant.u = l->u.constant.u < r->u.constant.u; break;
 	case TLESS|S:    expr->u.constant.u = l->u.constant.i < r->u.constant.i; break;
 	case TLESS|F:
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		expr->u.constant.u = l->u.constant.f < r->u.constant.f;
 #else
-		fatal("floating-point constant folding is not supported on Zehnix");
+		fatal("floating-point constant folding is not supported on Cproc-Linux");
 #endif
 		break;
 	case TGREATER:   expr->u.constant.u = l->u.constant.u > r->u.constant.u; break;
 	case TGREATER|S: expr->u.constant.u = l->u.constant.i > r->u.constant.i; break;
 	case TGREATER|F:
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		expr->u.constant.u = l->u.constant.f > r->u.constant.f;
 #else
-		fatal("floating-point constant folding is not supported on Zehnix");
+		fatal("floating-point constant folding is not supported on Cproc-Linux");
 #endif
 		break;
 	case TLEQ:       expr->u.constant.u = l->u.constant.u <= r->u.constant.u; break;
 	case TLEQ|S:     expr->u.constant.u = l->u.constant.i <= r->u.constant.i; break;
 	case TLEQ|F:
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		expr->u.constant.u = l->u.constant.f <= r->u.constant.f;
 #else
-		fatal("floating-point constant folding is not supported on Zehnix");
+		fatal("floating-point constant folding is not supported on Cproc-Linux");
 #endif
 		break;
 	case TGEQ:       expr->u.constant.u = l->u.constant.u >= r->u.constant.u; break;
 	case TGEQ|S:     expr->u.constant.u = l->u.constant.i >= r->u.constant.i; break;
 	case TGEQ|F:
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		expr->u.constant.u = l->u.constant.f >= r->u.constant.f;
 #else
-		fatal("floating-point constant folding is not supported on Zehnix");
+		fatal("floating-point constant folding is not supported on Cproc-Linux");
 #endif
 		break;
 	case TEQL:
 	case TEQL|S:     expr->u.constant.u = l->u.constant.u == r->u.constant.u; break;
 	case TEQL|F:
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		expr->u.constant.u = l->u.constant.f == r->u.constant.f;
 #else
-		fatal("floating-point constant folding is not supported on Zehnix");
+		fatal("floating-point constant folding is not supported on Cproc-Linux");
 #endif
 		break;
 	case TNEQ:
 	case TNEQ|S:     expr->u.constant.u = l->u.constant.u != r->u.constant.u; break;
 	case TNEQ|F:
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 		expr->u.constant.u = l->u.constant.f != r->u.constant.f;
 #else
-		fatal("floating-point constant folding is not supported on Zehnix");
+		fatal("floating-point constant folding is not supported on Cproc-Linux");
 #endif
 		break;
 	default:
@@ -544,18 +544,18 @@ eval(struct expr *expr)
 					: l->u.constant.u;
 				expr->consthi = 0;
 			} else if (l->type->prop & PROPINT && t->prop & PROPFLOAT) {
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 				if (l->type->u.arith.issigned)
 					expr->u.constant.f = l->u.constant.i;
 				else
 					expr->u.constant.f = l->u.constant.u;
 #else
-				fatal("floating-point constant folding is not supported on Zehnix");
+				fatal("floating-point constant folding is not supported on Cproc-Linux");
 #endif
 			} else if (l->type->prop & PROPFLOAT && t->prop & PROPINT) {
 				if (t->u.arith.issigned) {
 					if (f64signedoutofrange(l->u.constant.u)) {
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 						error(&tok.loc, "integer part of floating-point constant %g cannot be represented as signed integer", l->u.constant.f);
 #else
 						error(&tok.loc, "integer part of floating-point constant cannot be represented as signed integer");
@@ -564,7 +564,7 @@ eval(struct expr *expr)
 					expr->u.constant.u = f64toi64bits(l->u.constant.u);
 				} else {
 					if (f64unsignedoutofrange(l->u.constant.u)) {
-#ifndef ZEHNIX_NO_FLOAT
+#ifndef CPROC_NO_FLOAT
 						error(&tok.loc, "integer part of floating-point constant %g cannot be represented as unsigned integer", l->u.constant.f);
 #else
 						error(&tok.loc, "integer part of floating-point constant cannot be represented as unsigned integer");

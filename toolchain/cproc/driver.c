@@ -18,7 +18,7 @@
 
 #include "util.h"
 
-/* Zehnix patch: Zehnix libc has no PATH_MAX, <signal.h>, kill(),
+/* Cproc-Linux patch: Cproc-Linux libc has no PATH_MAX, <signal.h>, kill(),
  * strsignal(), mkstemp() or posix_spawn().  The driver is therefore
  * built on fork/execvp (both present), _USERLAND-guarded where the
  * host build keeps the upstream facility. */
@@ -34,7 +34,7 @@ cproc_strsignal(int sig)
 }
 #endif
 
-/* Portable mkstemp replacement (Zehnix libc lacks mkstemp): tmpl must
+/* Portable mkstemp replacement (Cproc-Linux libc lacks mkstemp): tmpl must
  * end in "XXXXXX"; on success returns an open fd, buffer holds name. */
 static int
 cproc_mkstemp(char *tmpl)
@@ -235,8 +235,8 @@ spawn(pid_t *pid, struct array *args)
 			fprintf(stderr, " %s", *arg);
 		fputc('\n', stderr);
 	}
-	/* Zehnix patch: fork/execvp instead of posix_spawnp (no
-	 * posix_spawn in Zehnix libc).  Returns errno value or 0. */
+	/* Cproc-Linux patch: fork/execvp instead of posix_spawnp (no
+	 * posix_spawn in Cproc-Linux libc).  Returns errno value or 0. */
 	child = fork();
 	if (child < 0)
 		return errno;
@@ -265,8 +265,8 @@ spawnphase(struct stageinfo *phase, int *fd, char *input, char *output, bool las
 	if (!last && pipe(pipefd) < 0)
 		return errno;
 
-	/* Zehnix patch: fork + dup2 + execvp instead of
-	 * posix_spawn_file_actions (absent in Zehnix libc). */
+	/* Cproc-Linux patch: fork + dup2 + execvp instead of
+	 * posix_spawn_file_actions (absent in Cproc-Linux libc). */
 	if (flags.verbose) {
 		char **arg;
 
@@ -400,7 +400,7 @@ kill:
 					if (stages[i].pid)
 						kill(stages[i].pid, SIGTERM);
 #else
-					/* Zehnix patch: no kill(2)/signals by
+					/* Cproc-Linux patch: no kill(2)/signals by
 					 * design (notes via ctl files); the
 					 * sibling stages exit on broken pipe. */
 					(void)i;
@@ -484,7 +484,7 @@ compilecommand(char *arg)
 #ifndef _USERLAND
 	n = readlink("/proc/self/exe", self, sizeof(self) - 5);
 #else
-	/* Zehnix patch: no readlink() in libc; fall through to the
+	/* Cproc-Linux patch: no readlink() in libc; fall through to the
 	 * argv[0]+"-qbe" rule (/bin/cproc -> /bin/cproc-qbe, or
 	 * PATH lookup of cproc-qbe when invoked as bare `cproc`). */
 	n = -1;
@@ -519,7 +519,7 @@ main(int argc, char *argv[])
 	struct array inputs = {0}, *cmd;
 	struct input *input;
 	size_t i;
-	int nosse = 0; /* Zehnix patch: -mno-sse -> qbe -no-sse */
+	int nosse = 0; /* Cproc-Linux patch: -mno-sse -> qbe -no-sse */
 	int dep_md = 0, dep_has_mf = 0, dep_has_mt = 0;
 
 	argv0 = progname(argv[0], "cproc");
@@ -607,7 +607,7 @@ main(int argc, char *argv[])
 	} else {
 		fatal("unsupported target '%s'", active_target);
 	}
-	/* Zehnix patch: the -t <arch> additions are deferred until
+	/* Cproc-Linux patch: the -t <arch> additions are deferred until
 	 * after argument parsing (see the cmdbase loop below) so a
 	 * runtime -m32/-m64 can override the config.h-baked target —
 	 * the same /bin/cproc binary serves both x86 flavours. */
@@ -718,7 +718,7 @@ ignore:
 				input->stages = 1<<LINK;
 				break;
 			case 'm':
-				/* Zehnix patch: runtime word-size selection.
+				/* Cproc-Linux patch: runtime word-size selection.
 				 * -m32 retargets this (x86_64-baked) driver to
 				 * the ILP32 i386 target: cproc-qbe -t i386,
 				 * qbe -t i386, ld -m elf_i386, and preprocess-
@@ -757,7 +757,7 @@ ignore:
 					    strcmp(*(char **)((char *)stages[LINK].cmd.val + 2*sizeof(char *)), "elf_x86_64") == 0)
 						*(char **)((char *)stages[LINK].cmd.val + 2*sizeof(char *)) = "elf_i386";
 				} else if (strcmp(arg, "-mriscv") == 0) {
-					/* Zehnix patch: runtime riscv64 selection
+					/* Cproc-Linux patch: runtime riscv64 selection
 					 * (stage S5), mirroring the -m32 arm above:
 					 * cproc-qbe -t riscv64, qbe -t rv64, and
 					 * the preprocessor define set swapped from
@@ -902,7 +902,7 @@ ignore:
 		}
 	}
 
-	/* Zehnix patch: emit the (possibly -m32/-m64-overridden) target
+	/* Cproc-Linux patch: emit the (possibly -m32/-m64-overridden) target
 	 * selection now that parsing is done. */
 	arrayaddptr(&stages[COMPILE].cmd, "-t");
 	arrayaddptr(&stages[COMPILE].cmd, arch);

@@ -46,8 +46,8 @@ Two drivers sit in front of this pipeline:
 
 ### Host and guest configurations
 
-The vendored `toolchain/cproc/config.h` is the hand-written Zehnix guest
-configuration (`x86_64-zehnix`, `/bin/cpp`, `/bin/qbe`, `/bin/cproc-as`,
+The vendored `toolchain/cproc/config.h` is the hand-written Cproc-Linux guest
+configuration (`x86_64-cproc-linux`, `/bin/cpp`, `/bin/qbe`, `/bin/cproc-as`,
 `/bin/ld` with the guest linker script). It is left untouched by host
 builds. `tools/build-toolchain.sh` generates a host configuration from
 `tools/config.h.in` into `build/obj/cproc/config.h` and compiles the cproc
@@ -69,7 +69,7 @@ for Kbuild's GCC probe, and the wrapper identity is
 
 ### Standalone `cpp` (`toolchain/cpp/`)
 
-`cpp.c` is the Zehnix-lineage C preprocessor (no `main` of its own);
+`cpp.c` is the fork C preprocessor (no `main` of its own);
 `cpp_main.c` provides the standalone `cpp` command-line driver. The host
 build compiles both into `build/bin/cpp`.
 
@@ -88,15 +88,15 @@ dumps.
 
 Default system include search is `/usr/include` (with the host's
 multiarch include directory, e.g. `/usr/include/x86_64-linux-gnu`,
-inserted before it when present at build time). `ZEHNIX_CPP_SYSINC`
+inserted before it when present at build time). `CPROC_CPP_SYSINC`
 overrides the system include directory. The preprocessor defines
-`__ZEHNIX__`.
+`__CPROC__`.
 
 ### cproc frontend (`toolchain/cproc/`)
 
 Vendored from upstream cproc commit
 `d1c53ddf56571573a7025324c8dd5c6d547a4d1f` (2026-06-01) and extended by
-the Zehnix port and later Cproc-Linux changes. The host build produces the
+the Cproc-Linux port and later Cproc-Linux changes. The host build produces the
 driver `build/bin/cproc` and the frontend `build/bin/cproc-qbe`.
 `cproc-qbe` consumes C (after preprocessing) and emits QBE IL with
 `-t x86_64-sysv`; it also supports `-o FILE` and writing to stdout for
@@ -104,8 +104,8 @@ upstream `runtests`.
 
 The fork adds 22 modified upstream source/header files plus modifications
 to the `Makefile`, and adds `asstdin.c`, `config.h`, `x86asm.h`, and
-`ZEHNIX-PORT.md`. The full patch/lineage notes are in
-[toolchain/cproc/ZEHNIX-PORT.md](../toolchain/cproc/ZEHNIX-PORT.md).
+`PORT-NOTES.md`. The full patch/lineage notes are in
+[toolchain/cproc/PORT-NOTES.md](../toolchain/cproc/PORT-NOTES.md).
 Highlights relevant to the kernel build:
 
 - volatile loads/stores in the frontend and QBE IL;
@@ -121,7 +121,7 @@ Highlights relevant to the kernel build:
 - kernel code generation support (kernel code model, no-SSE, stack/frame
   handling, fixed-register constraints, tail calls) driven by QBE IL
   extensions and environment controls;
-- Zehnix guest compatibility patches (`_USERLAND` guards, portable
+- Cproc-Linux guest compatibility patches (`_USERLAND` guards, portable
   `strtod`, fork/exec spawning, `asstdin.c` stdin wrapper).
 
 Upstream `test/` is preserved. The upstream golden suite runs against
@@ -131,11 +131,11 @@ Upstream `test/` is preserved. The upstream golden suite runs against
 
 Vendored from QBE tag `v1.3` (commit
 `c0818978acec60ebb6167fade60fb7012cbf20ca`, 2026-05-12) with the original
-Zehnix patches (volatile IL loads/stores, an i386 backend, guest-build
+Cproc-Linux patches (volatile IL loads/stores, an i386 backend, guest-build
 `_USERLAND` compatibility, and associated fixes) plus later Cproc-Linux
 changes.
 
-Per [toolchain/qbe/ZEHNIX-PORT.md](../toolchain/qbe/ZEHNIX-PORT.md), the
+Per [toolchain/qbe/PORT-NOTES.md](../toolchain/qbe/PORT-NOTES.md), the
 fork modifies 28 upstream files and adds `inline.c`, `x86asm.h`,
 `config.h`, the `i386/` backend files, and additional tests under
 `test/`. `make -s src` lists 37 compiled sources. Notable additions:
@@ -164,7 +164,7 @@ for the kernel build. They deliberately print GNU Binutils 2.44-compatible
 
 | Tool | Source | Role and supported subset |
 |---|---|---|
-| `as` | `as.c` | Zehnix-lineage dual-architecture AT&T x86/x86-64 ELF assembler. Handles ELF32/ELF64, `.macro`/conditionals and GAS control directives, sections, weak/hidden/alias symbols, data directives, `.incbin`, relocations, RISC-V opt-in plumbing, and GAS compatibility options. Also encodes the SSE2/SSSE3/SSE4.1/AVX/AVX2/SHA crypto subset used by the kernel (packed integer, shuffles, shifts, VEX/EVEX forms), with GAS-compatible 2/3-byte VEX selection. Invoked with `--32`/`--64`. |
+| `as` | `as.c` | fork dual-architecture AT&T x86/x86-64 ELF assembler. Handles ELF32/ELF64, `.macro`/conditionals and GAS control directives, sections, weak/hidden/alias symbols, data directives, `.incbin`, relocations, RISC-V opt-in plumbing, and GAS compatibility options. Also encodes the SSE2/SSSE3/SSE4.1/AVX/AVX2/SHA crypto subset used by the kernel (packed integer, shuffles, shifts, VEX/EVEX forms), with GAS-compatible 2/3-byte VEX selection. Invoked with `--32`/`--64`. |
 | `ld` | `ld.c` | Minimal GNU-compatible ELF linker for x86-64/i386: `-r` relocatable links, normal and GNU thin archives, `--whole-archive`/`--start-group`, linker scripts (`SECTIONS`, `PHDRS`, `ENTRY`, `PROVIDE`, `VERSION`, `ASSERT`, `KEEP`/`SORT`, assignments), `ET_EXEC` and `ET_DYN`/`-shared`/`-pie` with dynamic sections, `--build-id=sha1`, `--emit-relocs`, `--strip-debug`, `--no-undefined`, `-Bsymbolic`, `-soname`, `-z max-page-size=`/`noexecstack`, `--orphan-handling`. |
 | `ar` | `ar.c` | Minimal `ar` supporting classic and GNU thin archives and the kernel Kbuild operations (`cDPrST`, `mPiT`, `t/x/p/d/s`), flattening nested thin archives. |
 | `nm` | `nm.c` | Minimal `nm` for ELF32/ELF64 objects, executables, shared objects, and archives; options used by Kbuild (`-n/-v`, `-S`, `-u`, `-D`, `-p`, `-r`, `-g`, `--defined-only`, `-t`, `-A/-o`). |
@@ -172,8 +172,8 @@ for the kernel build. They deliberately print GNU Binutils 2.44-compatible
 | `readelf` | `readelf.c` | Minimal `readelf` with the kernel-build requirement `-rW` plus basic `-h`, `-S`, `-l`, `-d`, `-s`, `-V` output. |
 
 Minimal headers for these sources live in `toolchain/binutils/inc/`
-(`sys/elf.h`, `sys/packed.h`, `zehnix.h`). `toolchain/inc/` holds a
-separate set of Zehnix guest freestanding headers (`limits.h`, `stdarg.h`,
+(`sys/elf.h`, `sys/packed.h`, `port.h`). `toolchain/inc/` holds a
+separate set of Cproc-Linux guest freestanding headers (`limits.h`, `stdarg.h`,
 `stdbool.h`, `stddef.h`, `stdint.h`).
 
 `tools/build-binutils.sh` builds all six into `build/binutils/bin/` and
@@ -314,9 +314,9 @@ host QEMU status is 33 while the harness reports success. See
 ```text
 toolchain/cproc/     Vendored cproc frontend/driver + fork patches + upstream tests
 toolchain/qbe/       Vendored QBE backend + fork patches + upstream/fork tests
-toolchain/cpp/       Standalone preprocessor (Zehnix-lineage cpp + CLI)
+toolchain/cpp/       Standalone preprocessor (fork cpp + CLI)
 toolchain/binutils/  Replacement as, ld, ar, nm, objcopy, readelf + minimal headers
-toolchain/inc/       Zehnix guest freestanding headers
+toolchain/inc/       Cproc-Linux guest freestanding headers
 tools/system/        Small C helpers built with tools/musl-cc (QEMU exit)
 tools/               Build scripts, cc-cproc.c, kernel/userland/system scripts, patches
 tests/               Cproc-Linux self-test sources and self-test.sh

@@ -1,4 +1,4 @@
-# Zehnix patch: i386 backend exerciser (w ops, 7-arg
+# Cproc-Linux patch: i386 backend exerciser (w ops, 7-arg
 # cdecl/stack calls, l pair ops incl. div/rem helpers,
 # indexed addressing, volatile).  Also valid amd64 IL;
 # the i386 target is exercised with: qbe -t i386.

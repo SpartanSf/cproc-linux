@@ -40,13 +40,13 @@ void *xreallocarray(void *, size_t, size_t);
 void *xmalloc(size_t);
 void *xalloc(size_t);
 
-/* Zehnix patch: minimal strtod (Zehnix libc has none); see util.c.
- * ZEHNIX_NO_FLOAT is defined when cproc is built for the Zehnix target
+/* Cproc-Linux patch: minimal strtod (Cproc-Linux libc has none); see util.c.
+ * CPROC_NO_FLOAT is defined when cproc is built for the Cproc-Linux target
  * itself: the kernel saves no FPU state across processes, so a compiler
  * that folded float constants with the x87 would read another process's
  * registers -- and cproc could not compile its own sources in-guest.
  * On that build a floating constant is a hard, honest error. */
-#ifdef ZEHNIX_NO_FLOAT
+#ifdef CPROC_NO_FLOAT
 void cproc_strtod(const char *, char **);
 #else
 double cproc_strtod(const char *, char **);

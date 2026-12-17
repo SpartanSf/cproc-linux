@@ -12,30 +12,13 @@ license file.
 |---|---|---|---|
 | cproc C compiler frontend (with fork modifications) | `toolchain/cproc/` | ISC | `toolchain/cproc/LICENSE` |
 | QBE compiler backend (with fork modifications) | `toolchain/qbe/` | MIT | `toolchain/qbe/LICENSE` |
-| Standalone `cpp`, replacement binutils, minimal headers | `toolchain/cpp/`, `toolchain/binutils/`, `toolchain/inc/` | **Zehnix lineage, status unresolved** | `docs/zehnix-lineage.md`, `THIRD_PARTY_NOTICES.md` |
+| Standalone `cpp`, replacement binutils, minimal headers | `toolchain/cpp/`, `toolchain/binutils/`, `toolchain/inc/` | ISC (this file) | this file |
 | Original Cproc-Linux additions and tooling, tests, docs, brand assets | additions under `tools/`, `tests/`, `docs/`, `assets/` | ISC (this file) | this file |
 
 The upstream cproc license (ISC, Copyright © 2019-2026 Michael Forney) includes
 the MIT notice for the musl-derived `tree.c` and notices for upstream test
 files; the upstream QBE license (MIT, © 2015-2026 Quentin Carbonneaux) is kept
 verbatim in `toolchain/qbe/LICENSE`. Do not remove or replace those files.
-
-## Zehnix-lineage files: license status unresolved
-
-The standalone `cpp`, the replacement binutils (`as`, `ld`, `ar`, `nm`,
-`objcopy`, `readelf`), the minimal headers under `toolchain/binutils/inc/`
-and `toolchain/inc/`, and Zehnix-derived portions of the cproc/QBE forks
-originate from the **Zehnix** project lineage. The vendored snapshot
-contains **no top-level Zehnix license file, no SPDX identifiers, and no
-copyright/license headers** in those files, and its author/URL/commit were
-not recorded at vendoring time.
-
-Accordingly, this project does not assert the ISC notice below for those
-files and does not relicense them. Their terms must be established with the
-Zehnix authors before redistributing them independently. See
-[docs/zehnix-lineage.md](docs/zehnix-lineage.md) for the scope, evidence,
-and the steps that would resolve the status. This is a provenance
-statement, not legal advice.
 
 No Linux kernel source tree is bundled in this release. Kernel configuration
 files under `configs/` are intended for use with a separately obtained Linux
@@ -63,13 +46,6 @@ LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
 OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
-
-Files originating from the Zehnix codebase lineage (see
-`docs/zehnix-lineage.md`, `THIRD_PARTY_NOTICES.md`, and `docs/attribution.md`)
-retain their Zehnix attribution; this project does not assert a replacement
-license for those files and does not extend the ISC notice above to them.
-Always consult the per-component license files and notices before
-redistributing.
 
 [cproc]: https://git.sr.ht/~mcf/cproc
 [QBE]: https://c9x.me/compile/

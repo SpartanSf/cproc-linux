@@ -201,7 +201,7 @@ listremove(struct list *list)
 	list->next = list->prev = NULL;
 }
 
-/* Zehnix patch: strtod replacement for the no-libc guest build.
+/* Cproc-Linux patch: strtod replacement for the no-libc guest build.
  * Host builds use the C library's correctly-rounded strtod.  The
  * fallback (used only when _USERLAND is defined) parses decimal and hex
  * floats plus inf/nan words, tracking a bounded mantissa and separate
@@ -209,13 +209,13 @@ listremove(struct list *list)
  * overflow are handled sensibly.  It is `double`, not `long double`, on
  * purpose: the type appears in a declaration (util.h), so cproc rejects
  * long double at codegen with "long double is not yet supported". */
-#ifdef ZEHNIX_NO_FLOAT
+#ifdef CPROC_NO_FLOAT
 /* Target build of the compiler: no floating-point literals, see util.h. */
 void
 cproc_strtod(const char *s, char **endptr)
 {
 	(void)endptr;
-	fatal("%s: floating-point literals are not supported on Zehnix", s);
+	fatal("%s: floating-point literals are not supported on Cproc-Linux", s);
 }
 #elif !defined(_USERLAND)
 double
@@ -420,10 +420,10 @@ cproc_strtod(const char *s, char **endptr)
 	if (endptr) *endptr = (char *)p;
 	return val;
 }
-#endif /* ZEHNIX_NO_FLOAT */
+#endif /* CPROC_NO_FLOAT */
 
-/* Zehnix patch: the old local __assert_fail fallback lived here.  It is
- * gone because Zehnix now ships a real <assert.h> and libc provides
+/* Cproc-Linux patch: the old local __assert_fail fallback lived here.  It is
+ * gone because Cproc-Linux now ships a real <assert.h> and libc provides
  * __assert_fail (usr/include/assert.h, usr/lib/libc/assert.c); a second
  * definition here would collide with the library one at link time and
  * disagree with the declared 3-argument signature. */

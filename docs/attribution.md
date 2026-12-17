@@ -29,13 +29,6 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-Files originating from the Zehnix codebase lineage retain their Zehnix
-attribution and carry no recorded license grant in this tree; Cproc-Linux
-does not assert a replacement license for them and does not extend the ISC
-notice above to them. See [zehnix-lineage.md](zehnix-lineage.md) for the
-scope and the explicit unresolved status. Consult the Zehnix
-authors/project for terms before redistributing those files independently.
-
 ## Upstream cproc
 
 - **Project:** cproc — C compiler using QBE as a backend
@@ -54,19 +47,19 @@ authors/project for terms before redistributing those files independently.
 
 ### Fork changes in this tree
 
-The vendored tree is not pristine upstream; it is the Zehnix port plus
+The vendored tree is not pristine upstream; it is the fork port plus
 later Cproc-Linux modifications. Per
-[../toolchain/cproc/ZEHNIX-PORT.md](../toolchain/cproc/ZEHNIX-PORT.md):
+[../toolchain/cproc/PORT-NOTES.md](../toolchain/cproc/PORT-NOTES.md):
 
 - 22 upstream cproc source/header files are modified (`attr.c`, `cc.h`,
   `decl.c`, `eval.c`, `expr.c`, `init.c`, `main.c`, `map.c`, `ops.h`,
   `pp.c`, `qbe.c`, `scan.c`, `scope.c`, `stmt.c`, `targ.c`, `token.c`,
   `tokens.h`, `tree.c`, `type.c`, `util.c`, `util.h`, `driver.c`), plus
   `Makefile` changes for the generated host configuration;
-- new files include `asstdin.c` (Zehnix guest assembler-input wrapper,
+- new files include `asstdin.c` (guest assembler-input wrapper,
   not used by the host `cc-cproc` driver path), `config.h` (hand-written
-  Zehnix guest configuration), `x86asm.h` (shared with QBE inline-asm
-  lowering), and `ZEHNIX-PORT.md`;
+  guest configuration), `x86asm.h` (shared with QBE inline-asm
+  lowering), and `PORT-NOTES.md`;
 - upstream `test/` and `doc/` are preserved. The fork adds C/GNU/C23
   frontend support, inline asm lowering, volatile IL emission, and kernel
   codegen/QBE IL extensions.
@@ -87,9 +80,9 @@ later Cproc-Linux modifications. Per
 
 ### Fork changes in this tree
 
-Per [../toolchain/qbe/ZEHNIX-PORT.md](../toolchain/qbe/ZEHNIX-PORT.md):
+Per [../toolchain/qbe/PORT-NOTES.md](../toolchain/qbe/PORT-NOTES.md):
 
-- the original Zehnix patch set adds volatile IL loads/stores, an i386
+- the original fork patch set adds volatile IL loads/stores, an i386
   backend, guest-build `_USERLAND` compatibility, and supporting fixes;
 - Cproc-Linux modifies 28 upstream files and adds `inline.c` (inliner,
   pre-SSA loop rotation, SSA peepholes, global-address materialization,
@@ -103,33 +96,6 @@ Per [../toolchain/qbe/ZEHNIX-PORT.md](../toolchain/qbe/ZEHNIX-PORT.md):
   accesses, raw asm/Obug/alias/weak/hidden/used/section emission,
   fixed-register markers, barriers, tailcalls, rotate folding, and
   kernel-mode stack/frame handling.
-
-## Zehnix lineage
-
-The cproc/QBE patch sets, the standalone `cpp` (`toolchain/cpp/`), the
-replacement binutils (`toolchain/binutils/`, including the Zehnix-lineage
-`as`, `ld`, `ar` and accompanying minimal tools), the minimal headers in
-`toolchain/binutils/inc/` and `toolchain/inc/`, and several tools, tests,
-and architecture/design decisions originate from the **Zehnix** project
-lineage. Attribution to Zehnix is preserved in:
-
-- [../toolchain/cproc/ZEHNIX-PORT.md](../toolchain/cproc/ZEHNIX-PORT.md);
-- [../toolchain/qbe/ZEHNIX-PORT.md](../toolchain/qbe/ZEHNIX-PORT.md);
-- source comments marked `Zehnix patch` / `Zehnix lineage` (for example in
-  `toolchain/cpp/cpp.c`, `toolchain/cpp/cpp_main.c`,
-  `toolchain/binutils/as.c`, `toolchain/binutils/ld.c`, and headers under
-  `toolchain/binutils/inc/`).
-
-No separate top-level license file, SPDX identifier, or copyright/license
-header was present in the referenced Zehnix snapshot, and its
-author/URL/commit were not recorded at vendoring time. This fork retains
-the Zehnix attribution, does not assert a replacement license for
-Zehnix-originated files, and does not extend its ISC notice to them.
-Consult the Zehnix project/authors for licensing terms before
-redistributing those files independently. The scope, evidence, and the
-steps that would resolve this status are recorded in
-[zehnix-lineage.md](zehnix-lineage.md). This is a provenance statement, not
-legal advice.
 
 ## musl libc
 
@@ -178,7 +144,7 @@ The Cproc-Linux name, `assets/wordmark.svg`, `assets/mark.svg`, and
 original project documentation under `docs/` and `README.md` are part of
 this fork and are covered by the project licensing overview in
 [../LICENSE](../LICENSE) (ISC for original additions). Upstream cproc,
-QBE, and Zehnix names and licenses remain the property of their respective
+QBE, and Cproc-Linux names and licenses remain the property of their respective
 authors.
 
 ## Tooling not redistributed

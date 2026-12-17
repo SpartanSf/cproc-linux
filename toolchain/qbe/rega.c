@@ -279,7 +279,7 @@ move(int r, Ref to, RMap *m)
 	int n, t, r1;
 
 	r1 = req(to, R) ? -1 : rfree(m, to.val);
-	(void)r1; /* Zehnix: used only by assert when enabled */
+	(void)r1; /* Cproc-Linux: used only by assert when enabled */
 	if (bshas(m->b, r)) {
 		/* r is used and not by to */
 		assert(r1 != r);
@@ -446,7 +446,7 @@ doblk(Blk *b, RMap *cur)
 					break;
 				rf = rfree(cur, r);
 				if (rf == -1 && i->vol) {
-					/* Zehnix patch: a volatile
+					/* Cproc-Linux patch: a volatile
 					 * load is a side-effecting
 					 * root -- give its (possibly
 					 * unused) result a register

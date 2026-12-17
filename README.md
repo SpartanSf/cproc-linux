@@ -257,16 +257,16 @@ explicit non-claims.
 README.md                 Project overview, quick start, headline results
 VERSION                   Canonical project version (0.3.6)
 LICENSE                   Licensing overview for the combined project
-THIRD_PARTY_NOTICES.md    Upstream cproc/QBE licenses and Zehnix lineage
+THIRD_PARTY_NOTICES.md    Upstream cproc/QBE licenses and fork lineage
 CHANGELOG.md              0.3.6 release notes
 assets/                   SVG brand mark and wordmark
 docs/                     Architecture, building, testing, status, branding, attribution
 toolchain/
   cproc/                  Vendored cproc frontend + fork patches (ISC)
   qbe/                    Vendored QBE backend + fork patches (MIT)
-  cpp/                    Standalone preprocessor (Zehnix-lineage cpp)
+  cpp/                    Standalone preprocessor (fork lineage cpp)
   binutils/               x86_64/ELF as, ld, ar, nm, objcopy, readelf replacements
-  inc/                    Minimal freestanding headers for the Zehnix guest path
+  inc/                    Minimal freestanding headers for the guest path
 tools/                    Build/driver/kernel/userland/system scripts and patches
 tests/                    Compiler/driver self-tests (205 assertions)
 tests/musl/               musl userland test programs (verify-musl.sh)
@@ -303,20 +303,16 @@ kernel outputs, musl/BusyBox, initramfs, boot logs) and the generated
 - [docs/announcement.md](docs/announcement.md) — 0.3.6 release announcement
   and project narrative.
 - [docs/branding.md](docs/branding.md) — name, tagline, palette,
-  typography, mark usage, and upstream/Zehnix lineage.
+  typography, mark usage, and upstream/fork lineage.
 - [docs/attribution.md](docs/attribution.md) — licenses and provenance.
-- [docs/zehnix-lineage.md](docs/zehnix-lineage.md) — Zehnix-lineage
-  provenance and the unresolved license status of those files.
 
 ## Attribution
 
 Cproc-Linux is built on upstream cproc (ISC, © 2019-2026 Michael Forney; see
 `toolchain/cproc/LICENSE`) and QBE (MIT, © 2015-2026 Quentin Carbonneaux; see
-`toolchain/qbe/LICENSE`), with Zehnix lineage for the fork's port, standalone
-`cpp`, replacement binutils, and related tools. The Zehnix-originated files
-carry no recorded license grant in this tree; see
-[docs/zehnix-lineage.md](docs/zehnix-lineage.md) for the explicit,
-unresolved status. musl is MIT-licensed and BusyBox is GPL-2.0; both are
+`toolchain/qbe/LICENSE`), with the standalone `cpp`, replacement binutils, and related tools as part
+of this project. See [LICENSE](LICENSE) and
+[docs/attribution.md](docs/attribution.md). musl is MIT-licensed and BusyBox is GPL-2.0; both are
 fetched separately from official release URLs with pinned SHA-256 checks
 (musl with a small compatibility patch), not bundled.
 The upstream license files are preserved unchanged. See

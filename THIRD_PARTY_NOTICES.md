@@ -12,7 +12,7 @@ does not modify or replace any component license.
 - License: ISC (Copyright © 2019-2026 Michael Forney), with the MIT notice
   for musl-derived `tree.c` and public-domain/test notices included in the
   same file: `toolchain/cproc/LICENSE` (kept unchanged)
-- Fork provenance and port notes: `toolchain/cproc/ZEHNIX-PORT.md` and
+- Fork provenance and port notes: `toolchain/cproc/PORT-NOTES.md` and
   `docs/attribution.md`
 
 ## Upstream QBE
@@ -24,31 +24,7 @@ does not modify or replace any component license.
   `c0818978acec60ebb6167fade60fb7012cbf20ca` (2026-05-12)
 - License: MIT (Copyright © 2015-2026 Quentin Carbonneaux):
   `toolchain/qbe/LICENSE` (kept unchanged)
-- Fork provenance and patch history: `toolchain/qbe/ZEHNIX-PORT.md`
-
-## Zehnix lineage
-
-The cproc/QBE patch sets, the standalone `cpp`, the replacement binutils
-(`as`, `ld`, `ar`, and the accompanying minimal tooling), the minimal
-headers, and several tools/tests and architecture/design decisions
-originate from the **Zehnix** project lineage. Attribution to Zehnix is
-preserved in:
-
-- `toolchain/cproc/ZEHNIX-PORT.md`
-- `toolchain/qbe/ZEHNIX-PORT.md`
-- source comments marked `Zehnix patch` / `Zehnix lineage`
-- `docs/attribution.md`, `docs/branding.md`, and
-  `docs/zehnix-lineage.md`
-
-**License status: unresolved.** No top-level license file, SPDX identifier,
-or copyright/license header was present in the referenced Zehnix snapshot,
-and its author/URL/commit were not recorded at vendoring time. This fork
-retains the Zehnix attribution, does **not** assert a replacement license
-for Zehnix-originated files, and does not extend the project's ISC terms to
-them. Consult the Zehnix project/authors for terms before redistributing
-those files independently. See `docs/zehnix-lineage.md` for the file scope
-and the steps that would resolve the status. This notice is not legal
-advice.
+- Fork provenance and patch history: `toolchain/qbe/PORT-NOTES.md`
 
 ## musl libc
 

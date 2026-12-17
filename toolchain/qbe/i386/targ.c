@@ -1,6 +1,6 @@
 #include "all.h"
 
-/* Zehnix patch: i386 target description. */
+/* Cproc-Linux patch: i386 target description. */
 
 I386Op i386_op[NOp] = {
 #define O(op, t, x) [O##op] =

@@ -2,7 +2,7 @@
 # Build host-runnable Cproc-Linux binutils replacements (as, ld, ar, nm,
 # objcopy, readelf) into build/binutils/bin/.  Self-contained: sources live
 # in toolchain/binutils/ with minimal headers in toolchain/binutils/inc/.
-# as/ld/ar are ported from the Zehnix toolchain lineage; --version output
+# as/ld/ar are ported from the Cproc-Linux toolchain lineage; --version output
 # keeps GNU Binutils 2.44-compatible strings so Linux Kconfig/LD parsing works.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,7 +11,7 @@ OUT=$ROOT/build/binutils
 CC=${HOSTCC:-${HOST_CC:-gcc}}
 mkdir -p "$OUT/bin" "$OUT/obj"
 
-# as/ld/ar are ported from the Zehnix toolchain and use Zehnix's packed/
+# as/ld/ar are ported from the Cproc-Linux toolchain and use Cproc-Linux's packed/
 # ELF headers.  Non-synthetic tools include support code only.
 for tool in as ld ar nm objcopy readelf; do
     "$CC" -std=gnu11 -O2 -w -I"$SRC/inc" -c "$SRC/$tool.c" -o "$OUT/obj/$tool.o"

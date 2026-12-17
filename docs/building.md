@@ -70,7 +70,7 @@ This script builds:
 
 It also generates `build/obj/cproc/config.h` from `tools/config.h.in`
 using the host compiler's discovered include/library paths. The vendored
-`toolchain/cproc/config.h` (Zehnix guest configuration) is not
+`toolchain/cproc/config.h` (Cproc-Linux guest configuration) is not
 overwritten.
 
 Environment variables:
@@ -297,6 +297,6 @@ rm -rf build tools/cc-cproc
 ./tests/self-test.sh
 ```
 
-Do not overwrite `toolchain/cproc/config.h`; it is the checked-in Zehnix
+Do not overwrite `toolchain/cproc/config.h`; it is the checked-in Cproc-Linux
 guest configuration. The host build configuration is generated into
 `build/obj/cproc/config.h`.

@@ -26,7 +26,7 @@ pinned(Ins *i)
 static int
 canelim(Ins *i)
 {
-	/* Zehnix patch: a volatile load is a side-effecting
+	/* Cproc-Linux patch: a volatile load is a side-effecting
 	 * root; it is never eliminated even when its result
 	 * is unused (it is already pinned like other loads,
 	 * so it is also never moved/speculated). */
@@ -154,7 +154,7 @@ schedlate(Fn *fn, Ref r)
 	Use *u;
 	uint earlybid;
 	uint latebid;
-	uint uselatebid = NOBID; /* Zehnix: init for -Wmaybe-uninitialized */
+	uint uselatebid = NOBID; /* Cproc-Linux: init for -Wmaybe-uninitialized */
 
 	if (rtype(r) != RTmp)
 		return NOBID;
@@ -209,7 +209,7 @@ lateins(Fn *fn, Blk *b, Ins *i, Ref r)
 {
 	uint latebid;
 
-	(void)r; /* Zehnix: used only by assert when enabled */
+	(void)r; /* Cproc-Linux: used only by assert when enabled */
 
 	assert(b->ins <= i && i < &b->ins[b->nins]);
 	assert(req(i->arg[0], r) || req(i->arg[1], r));
@@ -246,7 +246,7 @@ latephi(Fn *fn, Phi *p, Ref r)
 static uint
 latejmp(Blk *b, Ref r)
 {
-	(void)r; /* Zehnix: used only by assert when enabled */
+	(void)r; /* Cproc-Linux: used only by assert when enabled */
 	if (req(b->jmp.arg, R))
 		return NOBID;
 	else {

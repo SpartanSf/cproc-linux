@@ -1,5 +1,5 @@
 /*
- * Standalone `cpp` driver: a tiny main() around Zehnix's cpp.c
+ * Standalone `cpp` driver: a tiny main() around Cproc-Linux's cpp.c
  * (cpp_preprocess) so the cproc driver (usr/toolchain/cproc/),
  * whose config.h names /bin/cpp as its preprocesscmd, can
  * preprocess C to stdout (or -o file).
@@ -283,7 +283,7 @@ int main(int argc, char **argv)
 			   strcmp(a, "-c") == 0 || strcmp(a, "-S") == 0 ||
 			   strncmp(a, "-std=", 5) == 0) {
 			/* Accepted-and-ignored: cproc's driver passes
-			 * these through; Zehnix cpp has no equivalent
+			 * these through; Cproc-Linux cpp has no equivalent
 			 * switches.  (-nostdinc is handled below: it keeps
 			 * the built-in system directories off the chain.) */
 		} else if (a[0] == '-') {
@@ -300,7 +300,7 @@ int main(int argc, char **argv)
 	 * preprocesses with the host's cpp binary) points it elsewhere so
 	 * the *host's* headers are never mixed into a target build. */
 	if (!copts.nostdinc) {
-		const char *sysinc = getenv("ZEHNIX_CPP_SYSINC");
+		const char *sysinc = getenv("CPROC_CPP_SYSINC");
 		if (sysinc == NULL || *sysinc == '\0') {
 			if (CPROC_MULTIARCH_INC[0] != '\0')
 				add_inc(&copts, CPROC_MULTIARCH_INC, CPP_INC_BUILTIN);

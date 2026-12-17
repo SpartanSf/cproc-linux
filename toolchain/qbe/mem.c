@@ -37,7 +37,7 @@ promote(Fn *fn)
 			if (u->type != UIns)
 				goto Skip;
 			l = u->u.ins;
-			/* Zehnix patch: a slot touched by a
+			/* Cproc-Linux patch: a slot touched by a
 			 * volatile access is never promoted
 			 * to a register (promotion would turn
 			 * the access into a copy). */
@@ -237,7 +237,7 @@ store(Ref r, bits x, int ip, Ins *i, Fn *fn, Slot *sl)
 	Slot *s;
 
 	if (slot(&s, &off, r, fn, sl)) {
-		/* Zehnix patch: a volatile store is a
+		/* Cproc-Linux patch: a volatile store is a
 		 * side-effecting root -- keep the slot
 		 * live at this point so coalesce's
 		 * dead-store kill can never remove it. */
@@ -382,7 +382,7 @@ coalesce(Fn *fn)
 	for (s=sl; s<&sl[nsl]; s++)
 		for (n=0; n<s->nst; n++)
 			if (!rin(s->r, s->st[n].ip)
-			&& !s->st[n].i->vol) { /* Zehnix patch */
+			&& !s->st[n].i->vol) { /* Cproc-Linux patch */
 				i = s->st[n].i;
 				if (i->op == Oblit0)
 					*(i+1) = (Ins){.op = Onop};
@@ -443,7 +443,7 @@ coalesce(Fn *fn)
 				assert(i->op == Oargc);
 				i->arg[1] = CON_Z;  /* crash */
 			} else if (!i->vol) {
-				/* Zehnix patch: never kill a
+				/* Cproc-Linux patch: never kill a
 				 * volatile store here */
 				if (i->op == Oblit0)
 					*(i+1) = (Ins){.op = Onop};

@@ -3,7 +3,7 @@
 #include "config.h"
 #include <ctype.h>
 #ifdef _USERLAND
-/* Zehnix patch: Zehnix libc has getopt.c but no <getopt.h> */
+/* Cproc-Linux patch: Cproc-Linux libc has getopt.c but no <getopt.h> */
 extern char *optarg;
 extern int optind;
 int getopt(int, char *const *, const char *);
@@ -33,13 +33,13 @@ extern Target T_amd64_win;
 extern Target T_arm64;
 extern Target T_arm64_apple;
 extern Target T_rv64;
-extern Target T_i386; /* Zehnix patch */
-extern int amd64_nosse; /* Zehnix patch: -no-sse (amd64/targ.c) */
+extern Target T_i386; /* Cproc-Linux patch */
+extern int amd64_nosse; /* Cproc-Linux patch: -no-sse (amd64/targ.c) */
 int qbe_kernel_cmodel;
 int qbe_code16;
 int i386_regparm3;
 int qbe_no_endbr;
-extern void amd64_nosse_init(Target *); /* Zehnix patch */
+extern void amd64_nosse_init(Target *); /* Cproc-Linux patch */
 
 static Target *tlist[] = {
 	&T_amd64_sysv,
@@ -48,7 +48,7 @@ static Target *tlist[] = {
 	&T_arm64,
 	&T_arm64_apple,
 	&T_rv64,
-	&T_i386, /* Zehnix patch */
+	&T_i386, /* Cproc-Linux patch */
 	0
 };
 static FILE *outf;
@@ -720,7 +720,7 @@ main(int ac, char *av[])
 			}
 		}
 	}
-	/* Zehnix patch: -no-sse/--no-sse pre-scan (getopt below has
+	/* Cproc-Linux patch: -no-sse/--no-sse pre-scan (getopt below has
 	 * no long options and the guest libc lacks getopt_long).
 	 * Exact-match tokens are removed before getopt so the
 	 * flag works in any position relative to -t. */
@@ -791,7 +791,7 @@ main(int ac, char *av[])
 			exit(c != 'h');
 		}
 
-	/* Zehnix patch: validate/reserve after target selection
+	/* Cproc-Linux patch: validate/reserve after target selection
 	 * so -no-sse dies loudly on non-amd64/-t win targets
 	 * regardless of flag position. */
 	if (amd64_nosse)

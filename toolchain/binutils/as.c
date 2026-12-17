@@ -1,5 +1,5 @@
 /*
- * Zehnix dual-architecture AT&T x86 / x86-64 ELF assembler.
+ * Cproc-Linux dual-architecture AT&T x86 / x86-64 ELF assembler.
  */
 
 #include <ctype.h>
@@ -765,7 +765,7 @@ static void expr_combine(struct expr_val *dst, int sign, const struct expr_val *
 /* Parse an '@suffix' relocation operator after a symbol (GAS syntax):
  * @plt is consumed (call/branch sites already use PLT32), @gotpcrel is
  * recorded for the RIP-relative emitter, and everything else dies
- * loudly.  Zehnix ld has no TLS segment and no GOT-absolute model, so
+ * loudly.  Cproc-Linux ld has no TLS segment and no GOT-absolute model, so
  * @got/@gottpoff/@tpoff/@tlsdesc/@tlvp must never silently degrade to a
  * plain absolute relocation (the old behaviour for @gotpcrel). */
 static void parse_at_suffix(const char **pp, struct expr_val *ev)
@@ -786,12 +786,12 @@ static void parse_at_suffix(const char **pp, struct expr_val *ev)
         if (!opt_64) die_line("@gotpcrel is x86-64 only (i386 @got forms unsupported)");
         ev->reloc = 2;
     } else if (strcmp(suf, "got") == 0 || strcmp(suf, "gotpc") == 0) {
-        die_line("GOT-relative relocation (@got) unsupported: Zehnix ld has no dynamic GOT base; use @gotpcrel with %rip");
+        die_line("GOT-relative relocation (@got) unsupported: Cproc-Linux ld has no dynamic GOT base; use @gotpcrel with %rip");
     } else if (strcmp(suf, "gottpoff") == 0 || strcmp(suf, "tpoff") == 0 ||
                strcmp(suf, "tlsdesc") == 0 || strcmp(suf, "tlvp") == 0 ||
                strcmp(suf, "dtpoff") == 0 || strcmp(suf, "tlsie") == 0 ||
                strcmp(suf, "tlsldm") == 0 || strcmp(suf, "tls") == 0) {
-        die_line("TLS relocation unsupported: Zehnix ld/kernel has no PT_TLS segment; avoid __thread / thread-local externs (QBE SExtThr/SThr)");
+        die_line("TLS relocation unsupported: Cproc-Linux ld/kernel has no PT_TLS segment; avoid __thread / thread-local externs (QBE SExtThr/SThr)");
     } else {
         fprintf(stderr, "as:%d: unsupported relocation suffix '@%s'\n", cur_line, suf);
         exit(1);
@@ -2196,7 +2196,7 @@ static void emit_modrm_op(uint8_t reg_field, const struct operand *rm, int imm_f
             int sidx = find_or_add_sym(rm->expr.sym);
             if (rm->expr.reloc == 2) {
                 /* sym@gotpcrel(%rip): the field holds
-                   GOTslot(sym) + A - P with A = num-4-imm.  Zehnix ld
+                   GOTslot(sym) + A - P with A = num-4-imm.  Cproc-Linux ld
                    materialises one GOT slot per (symbol, num) pair at
                    the tail of the RW segment holding S+num (num is
                    recoverable by ld only when imm_follow == 0, which
@@ -4337,7 +4337,7 @@ static void handle_directive(const char *dir, char *rest)
         syms[idx].bind = (strcmp(dir, ".weak") == 0) ? STB_WEAK : STB_GLOBAL;
     } else if (strcmp(dir, ".hidden") == 0 || strcmp(dir, ".protected") == 0 ||
                strcmp(dir, ".internal") == 0) {
-        /* Visibility (STV_* in st_other): Zehnix ld is a static,
+        /* Visibility (STV_* in st_other): Cproc-Linux ld is a static,
            fixed-base linker that never consults st_other, and every
            link is intra-image, so hidden/protected/internal have no
            observable effect here.  Accept and ignore (QBE itself only
@@ -4748,7 +4748,7 @@ static void rv_parse_op(const char *str, struct rv_op *op)
         }
     }
     if (strncmp(s, "%tprel", 6) == 0 || strncmp(s, "%got", 4) == 0)
-        die_line("RISC-V TLS/GOT operand unsupported (no TLS in Zehnix)");
+        die_line("RISC-V TLS/GOT operand unsupported (no TLS in Cproc-Linux)");
 
     int gr = rv_gp_reg(s);
     if (gr >= 0) { op->kind = RVK_REG; op->reg = gr; return; }
@@ -6668,7 +6668,7 @@ static void assemble_insn(const char *mn_raw, char *rest)
     if (strcmp(mn, "endbr64") == 0 && nop == 0) {
         /* CET indirect-branch landing pad, emitted by the QBE/host
            toolchain at every function entry.  Encode the real bytes
-           (F3 0F 1E FA = endbr64): on any pre-CET CPU (and Zehnix has
+           (F3 0F 1E FA = endbr64): on any pre-CET CPU (and Cproc-Linux has
            no CET enforcement planned) the F3 0F 1E form decodes as a
            multi-byte NOP, so the bytes are a no-op here while staying
            bit-identical to GAS output for host-linked tests/objdump

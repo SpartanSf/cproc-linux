@@ -1,4 +1,4 @@
-# Zehnix patch: volatile load/store semantics.
+# Cproc-Linux patch: volatile load/store semantics.
 # Volatile accesses must survive all optimization passes
 # (copy elimination, GVN/CSE, GCM dead-code elimination,
 # load forwarding, slot promotion/coalescing) in order,

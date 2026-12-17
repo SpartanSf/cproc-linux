@@ -254,7 +254,7 @@ def(Slice sl, bits msk, Blk *b, Ins *i, Loc *il)
 		|| iscprocasm(i->op)
 		|| ((i->op == Ocall || i->op == Obarrier) && escapes(sl.ref, curf)))
 			goto Load;
-		/* Zehnix patch: a volatile access is a barrier
+		/* Cproc-Linux patch: a volatile access is a barrier
 		 * for load forwarding -- force a fresh load
 		 * rather than forwarding a value across it. */
 		if (i->vol && (isload(i->op) || isstore(i->op)))
@@ -449,7 +449,7 @@ loadopt(Fn *fn)
 	inum = 0;
 	for (b=fn->start; b; b=b->link)
 		for (i=b->ins; i<&b->ins[b->nins]; ++i) {
-			/* Zehnix patch: volatile loads are never
+			/* Cproc-Linux patch: volatile loads are never
 			 * eliminated/forwarded/duplicated. */
 			if (!isload(i->op) || i->vol)
 				continue;

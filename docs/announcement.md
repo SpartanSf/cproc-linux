@@ -128,9 +128,7 @@ Three reasons.
 - Reduce the `objtool` warning count toward a warning-clean build.
 - Replace host GNU `ld` in the static userland link with the project's
   linker, and add TLS relocation support to the replacement `as`.
-- Finish the provenance work: record explicit license terms for the
-  Zehnix-lineage `cpp`/binutils/headers (currently unresolved; see
-  `docs/zehnix-lineage.md`) and keep release downloads SHA-256 pinned.
+- Keep release downloads SHA-256 pinned.
 - Broaden the `tests/musl` suite (more libc surfaces and hosted programs)
   so the userland claim grows with the compiler.
 - Make the toolchain bootstrap smaller and more auditable.

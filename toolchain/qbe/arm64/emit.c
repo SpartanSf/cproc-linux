@@ -388,7 +388,7 @@ emitins(Ins *i, E *e)
 	Ref r;
 	Con *c;
 
-	/* Zehnix patch: volatile is optimizer-level only;
+	/* Cproc-Linux patch: volatile is optimizer-level only;
 	 * volatile loads/stores emit the plain instruction. */
 	switch (i->op) {
 	default:

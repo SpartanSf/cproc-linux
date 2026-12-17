@@ -1,5 +1,5 @@
-#ifndef _ZEHNIX_CPP_H
-#define _ZEHNIX_CPP_H
+#ifndef _CPROC_CPP_H
+#define _CPROC_CPP_H
 
 #include <stdint.h>
 #include <stdio.h>
@@ -56,4 +56,4 @@ struct cpp_opts {
 
 char *cpp_preprocess(const char *path, const struct cpp_opts *opts);
 
-#endif /* _ZEHNIX_CPP_H */
+#endif /* _CPROC_CPP_H */
