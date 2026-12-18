@@ -20,7 +20,7 @@ env:
   JOBS: "4"
   # Baseline CPU avoids QEMU/runner CPUID differences selecting instructions
   # that the TCG model does not implement.
-  QEMU_CPU: "Nehalem"
+  QEMU_CPU: "qemu64"
 
 jobs:
   fast:
