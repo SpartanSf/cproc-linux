@@ -39,7 +39,7 @@ jobs:
         run: sh ci/check.sh --fast
 
   kernel-6_12:
-    name: Linux 6.12.122 cproc-built build + boot
+    name: Linux 6.12.122 cproc-built build + userland boot
     runs-on: ubuntu-latest
     needs: fast
     timeout-minutes: 45
@@ -60,11 +60,18 @@ jobs:
         with:
           path: build/src/linux-6.12.122.tar.xz
           key: ${{ runner.os }}-${{ steps.src.outputs.key }}-612
-      - name: Verify pinned downloads, build, and boot
-        run: sh ci/check.sh --kernel 6.12.122 --boot
+      - name: Verify pinned downloads and build kernel
+        run: sh ci/check.sh --kernel 6.12.122 --no-boot
+      - name: Build cproc userland
+        run: |
+          sh tools/build-musl.sh
+          sh tools/build-busybox.sh
+          sh tools/build-system.sh
+      - name: Boot cproc userland
+        run: sh tools/verify-system.sh build/src/linux-6.12.122/arch/x86/boot/bzImage
 
   kernel-7_4:
-    name: Linux 7.4-rc7 cproc-built build + boot (scheduled)
+    name: Linux 7.4-rc7 cproc-built build + userland boot (scheduled)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     needs: fast
@@ -86,5 +93,12 @@ jobs:
         with:
           path: build/src/linux-7.4-rc7.tar.gz
           key: ${{ runner.os }}-${{ steps.src.outputs.key }}-74
-      - name: Verify pinned downloads, build, and boot
-        run: sh ci/check.sh --kernel 7.4-rc7 --boot
+      - name: Verify pinned downloads and build kernel
+        run: sh ci/check.sh --kernel 7.4-rc7 --no-boot
+      - name: Build cproc userland
+        run: |
+          sh tools/build-musl.sh
+          sh tools/build-busybox.sh
+          sh tools/build-system.sh
+      - name: Boot cproc userland
+        run: sh tools/verify-system.sh build/src/linux-7.4-rc7/arch/x86/boot/bzImage

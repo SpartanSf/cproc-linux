@@ -37,13 +37,16 @@ RCF=$BUILD/system/boot.rc
 
 mkdir -p "$BUILD/system"
 set +e
-timeout -k 5 "$TIMEOUT" qemu-system-x86_64 \
-	-machine pc -m 512M -smp 1 -no-reboot \
+set -- -machine pc -m 512M -smp 1 -no-reboot
+if [ -n "${QEMU_CPU:-}" ]; then
+	set -- "$@" -cpu "$QEMU_CPU"
+fi
+set -- "$@" \
 	-kernel "$KERNEL" -initrd "$INITRD" \
 	-append "console=ttyS0 earlyprintk=serial panic=-1 loglevel=7 cproc.mode=test" \
 	-display none -serial stdio -monitor none \
-	-device isa-debug-exit,iobase=0xf4,iosize=0x04 \
-	>"$LOG" 2>&1
+	-device isa-debug-exit,iobase=0xf4,iosize=0x04
+timeout -k 5 "$TIMEOUT" qemu-system-x86_64 "$@" >"$LOG" 2>&1
 qrc=$?
 set -e
 
