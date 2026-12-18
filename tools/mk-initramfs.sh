@@ -20,8 +20,8 @@ fi
 
 mkdir -p "$bld"
 
-"$CC" -static -O2 -no-pie -o "$bld/init" "$root/tools/boot/init.c"
-"$CC" -static -O2 -no-pie -o "$bld/hello" "$root/tools/boot/hello.c"
+"$CC" -static -O2 -no-pie -fcf-protection=none -fno-stack-protector -o "$bld/init" "$root/tools/boot/init.c"
+"$CC" -static -O2 -no-pie -fcf-protection=none -fno-stack-protector -o "$bld/hello" "$root/tools/boot/hello.c"
 
 # Rebuild the generator unconditionally: the kernel tree is re-extracted by
 # the verifier, and POSIX test has no -nt comparison.

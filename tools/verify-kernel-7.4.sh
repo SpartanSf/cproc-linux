@@ -270,8 +270,8 @@ else
 	export HOSTCC="$HOSTCC_PATH"
 	unset CPROC_FALLBACK CPROC_RECORD CPROC_GCC || true
 	mkdir -p "$WORK/initramfs"
-	"$HOSTCC_PATH" -static -O2 -no-pie -o "$WORK/initramfs/init" "$ROOT/tools/boot/init.c"
-	"$HOSTCC_PATH" -static -O2 -no-pie -o "$WORK/initramfs/hello" "$ROOT/tools/boot/hello.c"
+	"$HOSTCC_PATH" -static -O2 -no-pie -fcf-protection=none -fno-stack-protector -o "$WORK/initramfs/init" "$ROOT/tools/boot/init.c"
+	"$HOSTCC_PATH" -static -O2 -no-pie -fcf-protection=none -fno-stack-protector -o "$WORK/initramfs/hello" "$ROOT/tools/boot/hello.c"
 	GEN_INIT_CPIO_SRC="$KDIR/scripts/gen_init_cpio.c"
 	[ -f "$GEN_INIT_CPIO_SRC" ] || GEN_INIT_CPIO_SRC="$KDIR/usr/gen_init_cpio.c"
 	"$HOSTCC_PATH" -O2 -o "$WORK/initramfs/gen_init_cpio" "$GEN_INIT_CPIO_SRC"
