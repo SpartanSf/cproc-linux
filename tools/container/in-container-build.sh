@@ -67,10 +67,10 @@ copy_612
 cat "$OUT/linux-6.12.122/verify-summary.txt"
 
 copy_74() {
-	dst=$OUT/linux-7.4-rc7
+	dst=$OUT/linux-7.4
 	mkdir -p "$dst"
-	cp -f "$ROOT/build/src/linux-7.4-rc7/arch/x86/boot/bzImage" "$dst/bzImage"
-	cp -f "$ROOT/build/src/linux-7.4-rc7/vmlinux" "$dst/vmlinux"
+	cp -f "$ROOT/build/src/linux-7.4/arch/x86/boot/bzImage" "$dst/bzImage"
+	cp -f "$ROOT/build/src/linux-7.4/vmlinux" "$dst/vmlinux"
 	cp -f "$ROOT/build/linux74-work/verify-kernel-7.4-summary.txt" \
 		"$dst/verify-summary.txt"
 	cp -f "$ROOT/build/linux74-work/build-final.log" "$dst/kernel-build.log"
@@ -78,18 +78,18 @@ copy_74() {
 }
 
 echo
-echo "== Linux 7.4-rc7: GCC-free build (host QEMU boot is done outside) =="
+echo "== Linux 7.4: GCC-free build (host QEMU boot is done outside) =="
 if ! CPROC_NO_BOOT=1 JOBS="$JOBS" "$ROOT/tools/verify-kernel-7.4.sh" \
-	>"$OUT/linux-7.4-rc7-verify.log" 2>&1; then
-	mkdir -p "$OUT/linux-7.4-rc7"
-	cp -f "$ROOT/build/linux74-work/build-final.log" "$OUT/linux-7.4-rc7/" 2>/dev/null || true
-	cp -f "$ROOT/build/linux74-work/compile-results.tsv" "$OUT/linux-7.4-rc7/" 2>/dev/null || true
-	cp -f "$OUT/linux-7.4-rc7-verify.log" "$OUT/linux-7.4-rc7/verify.log" 2>/dev/null || true
-	tail -n 80 "$OUT/linux-7.4-rc7-verify.log" >&2 || true
+	>"$OUT/linux-7.4-verify.log" 2>&1; then
+	mkdir -p "$OUT/linux-7.4"
+	cp -f "$ROOT/build/linux74-work/build-final.log" "$OUT/linux-7.4/" 2>/dev/null || true
+	cp -f "$ROOT/build/linux74-work/compile-results.tsv" "$OUT/linux-7.4/" 2>/dev/null || true
+	cp -f "$OUT/linux-7.4-verify.log" "$OUT/linux-7.4/verify.log" 2>/dev/null || true
+	tail -n 80 "$OUT/linux-7.4-verify.log" >&2 || true
 	exit 1
 fi
 copy_74
-cat "$OUT/linux-7.4-rc7/verify-summary.txt"
+cat "$OUT/linux-7.4/verify-summary.txt"
 
 echo
 echo "== assembling the prebuilt smoke initramfs =="
@@ -113,7 +113,7 @@ fi
 	echo "image has no gcc/clang/cc1/collect2 executables (checked again at run time)"
 	echo "fake wrapper policy: verifiers put failing gcc/cc/g++/clang first in PATH"
 	echo
-	for v in 6.12.122 7.4-rc7; do
+	for v in 6.12.122 7.4; do
 		d=$OUT/linux-$v
 		echo "Linux $v"
 		echo "  bzImage: $(wc -c < "$d/bzImage") bytes sha256 $(sha256sum "$d/bzImage" | awk '{print $1}')"

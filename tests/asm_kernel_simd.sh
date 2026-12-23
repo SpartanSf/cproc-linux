@@ -8,7 +8,7 @@
 # the variants the CPU supports (checked through /proc/cpuinfo).
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-KX86=${KX86:-$ROOT/build/src/linux-7.4-rc7/lib/crypto/x86}
+KX86=${KX86:-$ROOT/build/src/linux-7.4/lib/crypto/x86}
 HOSTCC=${HOSTCC:-${HOST_CC:-gcc}}
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cproc-kernel-simd.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM

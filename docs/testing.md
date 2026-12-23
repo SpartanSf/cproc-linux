@@ -1,6 +1,6 @@
 # Testing
 
-This page describes the 0.3.6 test suites, how to reproduce them, and the
+This page describes the 0.3.7 test suites, how to reproduce them, and the
 current verification results.
 
 ## Summary
@@ -10,11 +10,11 @@ current verification results.
 | Self-tests | `./tests/self-test.sh` | 205 passed, 0 failed |
 | Upstream cproc golden suite | `(cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)` | 213/213 passed |
 | QBE suite (amd64) | `(cd toolchain/qbe && ln -sf ../../build/bin/qbe qbe && ./tools/test.sh all)` | All is fine (93 `.ssa` cases) |
-| Linux 7.4-rc7 GCC-free build + boot | `./tools/verify-kernel-7.4.sh` | 683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
+| Linux 7.4 GCC-free build + boot | `./tools/verify-kernel-7.4.sh` | 683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
 | Linux 6.12.122 GCC-free build + boot | `./tools/verify-kernel.sh` | 681 cproc ok (630 + 51), 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
 | cproc-built musl | `./tools/build-musl.sh` and `./tools/verify-musl.sh` | libc.a/crt, 218 headers, 7/7 userland tests pass |
 | cproc-built BusyBox | `./tools/build-busybox.sh` | 61 applets, static ELF, applet tests pass |
-| Full cproc system | `./tools/verify-system.sh` | Linux 7.4-rc7 + musl + BusyBox, `CPROC_SYSTEM: RESULT OK` |
+| Full cproc system | `./tools/verify-system.sh` | Linux 7.4 + musl + BusyBox, `CPROC_SYSTEM: RESULT OK` |
 | Full system on 6.12.122 | `./tools/verify-system.sh build/src/linux-6.12.122/arch/x86/boot/bzImage` | `CPROC_SYSTEM: RESULT OK` |
 
 All kernel, musl, and BusyBox C builds were checked with failing fake
@@ -70,7 +70,7 @@ Prerequisites: the host C compiler above plus `make`, `touch`, `od`,
 shell utilities. Host `as` is optional: the SIMD-encoding cross-check is
 skipped with no failure when no host assembler is installed.
 
-On the 0.3.6 baseline the script prints:
+On the 0.3.7 baseline the script prints:
 
 ```text
 self-test: 205 passed, 0 failed
@@ -136,7 +136,7 @@ without building cproc inside the source tree:
 (cd toolchain/cproc && CCQBE="$PWD/../../build/bin/cproc-qbe" ./runtests)
 ```
 
-On the 0.3.6 baseline this ends with `213/213 tests passed`. Tests without
+On the 0.3.7 baseline this ends with `213/213 tests passed`. Tests without
 a `+arch` suffix run as `x86_64-sysv`; a `+arch` suffix selects another
 cproc target name.
 
@@ -151,9 +151,9 @@ host with the built `build/bin/qbe`:
 ```
 
 The harness iterates the non-underscore `test/*.ssa` files (93 on the
-0.3.6 baseline) and ends with `All is fine!`. `TARGET=arm64` and
+0.3.7 baseline) and ends with `All is fine!`. `TARGET=arm64` and
 `TARGET=rv64` require cross compilers and qemu-user; they are not
-validated as part of the Cproc-Linux system path in 0.3.6. QBE has no
+validated as part of the Cproc-Linux system path in 0.3.7. QBE has no
 i386 runner in `tools/test.sh`.
 
 ## GCC-free kernel validation
@@ -161,7 +161,7 @@ i386 runner in `tools/test.sh`.
 The automated path:
 
 ```sh
-./tools/verify-kernel-7.4.sh     # Linux 7.4-rc7
+./tools/verify-kernel-7.4.sh     # Linux 7.4
 ./tools/verify-kernel.sh         # Linux 6.12.122 LTS
 ```
 
@@ -180,7 +180,7 @@ assertion; see [`ci/README.md`](../ci/README.md) and
 [`tools/container/README.md`](../tools/container/README.md).
 
 Both verifiers pass `CPROC_RECORD` to `cc-cproc` and require a non-empty
-per-file TSV record. The 7.4-rc7 verifier additionally sets
+per-file TSV record. The 7.4 verifier additionally sets
 `CPROC_FALLBACK=1` with `CPROC_GCC=/bin/false`, so a cproc failure is
 recorded and then fails the build instead of silently invoking GCC, and it
 gates on all of:
@@ -228,7 +228,7 @@ The manual procedure with a separate tree and the 6.12.122 config:
    failure because `/bin/false` then fails the compile.
 5. Verify the result. The 6.12.122 verifier reports 681 cproc ok
    (630 target + 51 host-tool), 0 gcc fallback, 0 cproc errors. The
-   7.4-rc7 verifier reports 683 `CC` + 18 `HOSTCC`, 715 cproc C
+   7.4 verifier reports 683 `CC` + 18 `HOSTCC`, 715 cproc C
    invocations, 49 `.S` wrapper invocations (45 `AS` lines in the Kbuild
    log), 0 fallbacks, 1,753 `objtool` warnings, 13 modpost warnings, and
    0 compiler warnings. Both kernel compatibility patch files are empty
@@ -272,7 +272,7 @@ What the current results cover:
   unmodified sources. Applets exercised include mkdir, cat, cp, mv,
   wc, sed, head, tr, chmod, ln, readlink, find, du, grep, uname, id,
   mount/init/poweroff help, and the staged symlinks.
-- **System:** `tools/verify-system.sh` boots Linux 7.4-rc7 (or 6.12.122)
+- **System:** `tools/verify-system.sh` boots Linux 7.4 (or 6.12.122)
   with the generated initramfs, mounts proc/sys/devtmpfs, and checks
   BusyBox uname, `/proc/version`, hostname, tmpfs write/read, pipes
   through tr/grep/sed, cut, symlinks, chmod, shell arithmetic, `ps`, and
@@ -289,13 +289,13 @@ command line; `/init` then execs `/bin/sh`.
 
 ```sh
 ./tools/cc-cproc --version
-# cproc-linux 0.3.6 (x86_64-linux-gnu) [cproc + QBE]
+# cproc-linux 0.3.7 (x86_64-linux-gnu) [cproc + QBE]
 ./tools/cc-cproc -dumpmachine     # x86_64-linux-gnu
 ./tools/cc-cproc -dumpversion     # 5.1.0
-./build/bin/cpp --version         # cpp (Cproc-Linux) 0.3.6
-./build/bin/cproc --version       # cproc (Cproc-Linux) 0.3.6
-./build/bin/cproc-qbe --version   # cproc-qbe (Cproc-Linux) 0.3.6
-./build/bin/qbe --version         # qbe (Cproc-Linux) 0.3.6
+./build/bin/cpp --version         # cpp (Cproc-Linux) 0.3.7
+./build/bin/cproc --version       # cproc (Cproc-Linux) 0.3.7
+./build/bin/cproc-qbe --version   # cproc-qbe (Cproc-Linux) 0.3.7
+./build/bin/qbe --version         # qbe (Cproc-Linux) 0.3.7
 for t in as ld ar nm objcopy readelf; do
     ./build/binutils/bin/$t --version | head -n 1
 done

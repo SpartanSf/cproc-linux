@@ -1,15 +1,14 @@
 # Launch kit
 
-Internal preparation for announcing Cproc-Linux 0.3.6. Nothing here is
+Internal preparation for announcing Cproc-Linux 0.3.7. Nothing here is
 posted automatically.
 
 ## Current public state
 
 - Repository: <https://github.com/SpartanSf/cproc-linux>
-- Release: <https://github.com/SpartanSf/cproc-linux/releases/tag/v0.3.6>
+- Release: <https://github.com/SpartanSf/cproc-linux/releases/tag/v0.3.7>
 - CI: <https://github.com/SpartanSf/cproc-linux/actions>
-- Source tarball SHA-256:
-  `d90e3a1183323a66f0f958290c59d08ff9c039c04361e9563f6a1e71900ca7a6`
+- Source tarball SHA-256: attached on the release page
 - Release notes: [announcement.md](announcement.md)
 - Reproduction/demo: [../DEMO.md](../DEMO.md),
   [../tools/container/README.md](../tools/container/README.md)
@@ -27,7 +26,7 @@ Short form:
 
 ## What to lead with
 
-1. **Unmodified kernels.** Linux 6.12.122 LTS and 7.4-rc7 build without
+1. **Unmodified kernels.** Linux 6.12.122 LTS and 7.4 build without
    kernel source patches and boot in QEMU.
 2. **The whole vertical stack.** cproc/QBE, standalone `cpp`, replacement
    `as`/`ld`/`ar`/`nm`/`objcopy`/`readelf`, static musl, BusyBox, initramfs.
@@ -57,7 +56,7 @@ Body:
 > Cproc-Linux is a compact C toolchain built on cproc and QBE. It includes a
 > standalone preprocessor, replacement x86-64 ELF binutils, a static musl
 > build, and BusyBox, and it builds and boots unmodified Linux 6.12.122 and
-> 7.4-rc7 in QEMU.
+> 7.4 in QEMU.
 >
 > The point is not "another GCC"; it is an independent, small,
 > end-to-end compiler stack for Linux. The kernels build without source
@@ -65,11 +64,11 @@ Body:
 > no gcc/clang executables, and CI boots the cproc-built userland.
 >
 > Honest limits: bootstrap still starts from a host C compiler; SMP, modules,
-> and non-x86-64 are not validated; 7.4-rc7 currently has non-fatal objtool
+> and non-x86-64 are not validated; 7.4 currently has non-fatal objtool
 > warnings.
 >
 > Repo: https://github.com/SpartanSf/cproc-linux
-> Release: https://github.com/SpartanSf/cproc-linux/releases/tag/v0.3.6
+> Release: https://github.com/SpartanSf/cproc-linux/releases/tag/v0.3.7
 
 ## Lobsters
 
@@ -97,7 +96,7 @@ Use a different framing per subreddit; do not paste the same text everywhere.
 
 **r/compilers**
 
-> cproc + QBE now builds unmodified Linux 7.4-rc7 and 6.12.122 and boots a
+> cproc + QBE now builds unmodified Linux 7.4 and 6.12.122 and boots a
 > cproc-built musl/BusyBox userland. The interesting part for compiler people
 > is the independent implementation of the kernel's C/asm contract: the 7.4
 > work found QBE isel and cproc initializer/alignment bugs that the smaller
@@ -114,7 +113,7 @@ Use a different framing per subreddit; do not paste the same text everywhere.
 Send a short note, not a press release:
 
 > A small independent C toolchain (cproc + QBE) now builds unmodified Linux
-> 7.4-rc7 and 6.12.122, statically linked musl, and BusyBox, and boots the
+> 7.4 and 6.12.122, statically linked musl, and BusyBox, and boots the
 > result. No GCC or Clang is invoked for the system C code. Kernel sources are
 > unpatched; the caveats are documented. Repo/release: <links>.
 
@@ -144,7 +143,7 @@ ls tools/verify-kernel*.sh
 ./tools/build-binutils.sh
 ./tests/self-test.sh
 
-# 3. build and boot 7.4-rc7
+# 3. build and boot 7.4
 ./tools/verify-kernel-7.4.sh | tail -20
 
 # 4. show the booted system (optional; uses the cproc userland)
@@ -191,11 +190,11 @@ Not yet. The compiler, binutils, Kbuild host tools, and container builder
 stage need a host C compiler. The kernel, musl, and BusyBox C code do not.
 
 **"Does it build arbitrary kernels/configs?"**
-Verified: 6.12.122 and 7.4-rc7 with the shipped minimal config. SMP, modules,
+Verified: 6.12.122 and 7.4 with the shipped minimal config. SMP, modules,
 and other architectures are not validated.
 
 **"Why the warnings?"**
-7.4-rc7 produces non-fatal objtool/modpost warnings; the kernel links and
+7.4 produces non-fatal objtool/modpost warnings; the kernel links and
 boots. Warning-clean codegen is a roadmap item.
 
 **"Is it production-ready?"**

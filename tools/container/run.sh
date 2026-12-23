@@ -82,7 +82,7 @@ else
 	echo "== using existing image $IMAGE =="
 fi
 
-echo "== building Linux 6.12.122 and 7.4-rc7 with no compiler in the image =="
+echo "== building Linux 6.12.122 and 7.4 with no compiler in the image =="
 "$ENGINE" run --rm \
 	-e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
 	-v "$CACHE:/cache" \
@@ -96,7 +96,7 @@ if [ "$BOOT" = 0 ]; then
 fi
 
 rc=0
-for pair in "6.12.122:container-6.12" "7.4-rc7:container-7.4"; do
+for pair in "6.12.122:container-6.12" "7.4:container-7.4"; do
 	version=${pair%%:*}
 	tag=${pair#*:}
 	echo

@@ -35,7 +35,7 @@ unpatched with the shared toolchain.
 | `arch/x86/include/asm/asm.h` - `rip_rel_ptr` returns its argument | `"i"(p)` where `p` is also the `"=r"` output of the same asm; the immediate must be the value the parameter had *before* the asm | (c)+(b) | **retired**: parameter is materialised with its incoming link-time constant for the input immediate while the asm output still writes the local; no code-model assumption (`tests/inline_asm_const.c`, `arch/x86/kernel/head64.c` also exercises local symbol-address initialisers) |
 | `arch/x86/include/asm/nospec-branch.h` - `alternative_msr_write` as a macro | `%c[feat]` immediate is a parameter; needs inlining | (c) | **retired**: same frontend expansion resolves `%c[feat]` from the call site (`tests/inline_asm_const.c`) |
 
-## Linux 7.4-rc7 (`kernel-7.4-cproc.patch`)
+## Linux 7.4 (`kernel-7.4-cproc.patch`)
 
 No files remain: the patch set is empty.  The kernel builds and boots
 unpatched with the shared toolchain.

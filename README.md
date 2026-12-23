@@ -2,7 +2,7 @@
 
 ![Cproc-Linux](assets/wordmark.svg)
 
-**A compact, self-contained C toolchain and Linux system built on cproc + QBE — unmodified Linux 7.4-rc7 or 6.12.122, cproc-built musl libc, and cproc-built BusyBox, booting to a shell in QEMU.**
+**A compact, self-contained C toolchain and Linux system built on cproc + QBE — unmodified Linux 7.4 or 6.12.122, cproc-built musl libc, and cproc-built BusyBox, booting to a shell in QEMU.**
 
 Cproc-Linux is a C compiler and Linux toolchain fork built on
 [cproc](https://git.sr.ht/~mcf/cproc) and [QBE](https://c9x.me/compile/),
@@ -13,8 +13,8 @@ code. No kernel source patches are needed for the verified kernels. The
 compiler and replacement binutils themselves are built with a host C
 compiler for bootstrap.
 
-- **Version:** `0.3.6` (`VERSION`)
-- **Compiler identity:** `cproc-linux 0.3.6 (x86_64-linux-gnu) [cproc + QBE]`
+- **Version:** `0.3.7` (`VERSION`)
+- **Compiler identity:** `cproc-linux 0.3.7 (x86_64-linux-gnu) [cproc + QBE]`
 - **Supported host/target:** x86_64 Linux host building x86_64 Linux systems
 - **Status and limitations:** [docs/status.md](docs/status.md)
 
@@ -24,15 +24,15 @@ A single QEMU command boots a system whose kernel, libc, shell, and core
 utilities were all produced by cproc/QBE:
 
 ```text
-Linux version 7.4.0-rc7 (devuan@devuan)
-  (cproc-linux 0.3.6 (x86_64-linux-gnu) [cproc + QBE], GNU ld 2.44)
+Linux version 7.4.0 (devuan@devuan)
+  (cproc-linux 0.3.7 (x86_64-linux-gnu) [cproc + QBE], GNU ld 2.44)
 CPROC_SYSTEM: busybox BusyBox v1.37.0 multi-call binary.
-CPROC_SYSTEM: proc_version Linux version 7.4.0-rc7 ...
+CPROC_SYSTEM: proc_version Linux version 7.4.0 ...
 CPROC_SYSTEM: applets ok
 CPROC_SYSTEM: RESULT OK
 ```
 
-- **Linux 7.4-rc7:** 683 `CC` + 18 `HOSTCC` invocations, **0 gcc fallback,
+- **Linux 7.4:** 683 `CC` + 18 `HOSTCC` invocations, **0 gcc fallback,
   0 forbidden compiler calls**, boot verified in QEMU.
 - **Linux 6.12.122 LTS:** 681 cproc-compiled C files (630 target + 51
   host-tool), **0 gcc fallback**, boot verified.
@@ -63,7 +63,7 @@ used to compile the kernel, musl, or BusyBox C code in the paths below.
 ./tests/self-test.sh
 
 # 4. Reproduce a cproc-built kernel + QEMU boot
-./tools/verify-kernel-7.4.sh      # Linux 7.4-rc7, downloads + verifies
+./tools/verify-kernel-7.4.sh      # Linux 7.4, downloads + verifies
 ./tools/verify-kernel.sh          # Linux 6.12.122 LTS
 
 # 5. Build the userland and boot the full system
@@ -80,7 +80,7 @@ running the self-checks and powering off):
 
 ```sh
 qemu-system-x86_64 -machine pc -m 512M -smp 1 -no-reboot \
-  -kernel build/src/linux-7.4-rc7/arch/x86/boot/bzImage \
+  -kernel build/src/linux-7.4/arch/x86/boot/bzImage \
   -initrd build/system/initramfs.cpio \
   -append "console=ttyS0 loglevel=7 cproc.mode=interactive" \
   -display none -serial stdio -monitor none
@@ -100,7 +100,7 @@ variables, PGO, and replacement-binutils usage.
 ## Demos, CI, and releases
 
 - **No-compiler container demo:** `tools/container/run.sh` builds Linux
-  6.12.122 and 7.4-rc7 inside a Debian image that has no compiler
+  6.12.122 and 7.4 inside a Debian image that has no compiler
   executables (the toolchain is prebuilt in a separate builder stage),
   then boots both kernels on the host. See
   [tools/container/README.md](tools/container/README.md).
@@ -131,7 +131,7 @@ needed only once to bootstrap the compiler and binutils binaries themselves
 After building the toolchain and binutils:
 
 ```sh
-./tools/verify-kernel-7.4.sh     # Linux 7.4-rc7
+./tools/verify-kernel-7.4.sh     # Linux 7.4
 ./tools/verify-kernel.sh         # Linux 6.12.122 LTS
 ```
 
@@ -149,13 +149,13 @@ Each verifier:
    fallbacks, builds a static smoke initramfs, and boots it in QEMU.
 
 The image is left at
-`build/src/linux-7.4-rc7/arch/x86/boot/bzImage` (or the 6.12 path) and the
+`build/src/linux-7.4/arch/x86/boot/bzImage` (or the 6.12 path) and the
 run summary at `build/linux74-work/verify-kernel-7.4-summary.txt` (or
 `build/kernel-verify-summary.txt`).
 
 ### Manual build of a Linux tree
 
-The tested manual path is Linux 6.12.x. Linux 7.4-rc7 needs the Kconfig
+The tested manual path is Linux 6.12.x. Linux 7.4 needs the Kconfig
 GCC-version probe spoofed, which `tools/verify-kernel-7.4.sh` handles; use
 that script for 7.4 rather than this manual path.
 
@@ -212,8 +212,8 @@ on the QEMU command line for a shell.
   are not validated.
 - Other kernel versions may need new config symbols, compiler features, or
   build-script adjustments. The verified targets are Linux 6.12.122 and
-  7.4-rc7.
-- 7.4-rc7 currently produces non-fatal `objtool`/modpost warnings; the
+  7.4.
+- 7.4 currently produces non-fatal `objtool`/modpost warnings; the
   kernel links and boots, but warning-clean codegen is still work in
   progress.
 - The build invokes no GCC/Clang for kernel or userland C, but is not bootstrap-free: cproc/QBE/cpp/binutils and
@@ -227,11 +227,11 @@ on the QEMU command line for a shell.
 | `tests/self-test.sh` | 205 passed, 0 failed |
 | cproc upstream golden `runtests` | 213/213 passed |
 | QBE `tools/test.sh all` (amd64) | All is fine (93 `.ssa` cases) |
-| cproc-built Linux 7.4-rc7 build + boot | 683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
+| cproc-built Linux 7.4 build + boot | 683 CC + 18 HOSTCC, 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
 | cproc-built Linux 6.12.122 build + boot | 681 cproc ok (630 + 51), 0 gcc fallback, `CPROC_BOOT: RESULT OK` |
 | cproc-built musl | static `libc.a` + crt; `tests/musl` 7/7 (args/env, malloc, stdio, qsort, file I/O, stat, errno, setjmp, fork/exec, pthread, TLS) |
 | cproc-built BusyBox | 61 applets, 433,112-byte static ELF, ash/applet smoke tests pass |
-| Full cproc system boot | Linux 7.4-rc7 + cproc musl + cproc BusyBox: `CPROC_SYSTEM: RESULT OK` |
+| Full cproc system boot | Linux 7.4 + cproc musl + cproc BusyBox: `CPROC_SYSTEM: RESULT OK` |
 
 All kernel builds use failing fake `gcc`/`cc`/`g++`/`clang` wrappers,
 `CPROC_GCC=/bin/false`, and per-file compile records; the verifiers report
@@ -240,7 +240,7 @@ zero fallbacks and zero forbidden compiler invocations.
 ## Known caveats
 
 - **No kernel source patches are needed for the verified kernels.** Linux
-  6.12.122 and 7.4-rc7 build from unmodified tarballs (the compatibility
+  6.12.122 and 7.4 build from unmodified tarballs (the compatibility
   patch files are empty). Everything once patched is now handled by the
   toolchain: constant-parameter `__always_inline` expansion for asm
   immediates, `__int128`, `_Pragma`, `__builtin_strlen`, dead-argument
@@ -248,7 +248,7 @@ zero fallbacks and zero forbidden compiler invocations.
   assembly. The frontend inlining mechanism has documented boundaries
   (e.g. scalar returns up to 8 bytes, no shared static locals across
   expansions) in `toolchain/cproc/doc/inline.md`.
-- **7.4-rc7 produces 1,753 non-fatal `objtool` warnings** (unreachable
+- **7.4 produces 1,753 non-fatal `objtool` warnings** (unreachable
   instructions, sibling-call/stack-frame and UACCESS patterns) plus 13
   modpost section-mismatch warnings and 0 compiler warnings. The kernel
   links and boots; the warnings are not yet clean.
@@ -278,10 +278,10 @@ explicit non-claims.
 ```text
 README.md                 Project overview, quick start, headline results
 DEMO.md                   Demo, CI, and release checklist pointers
-VERSION                   Canonical project version (0.3.6)
+VERSION                   Canonical project version (0.3.7)
 LICENSE                   Licensing overview for the combined project
 THIRD_PARTY_NOTICES.md    Upstream cproc/QBE licenses and fork lineage
-CHANGELOG.md              0.3.6 release notes
+CHANGELOG.md              0.3.7 release notes
 assets/                   SVG brand mark and wordmark
 docs/                     Architecture, building, testing, status, branding, attribution
 ci/                       Provider-neutral CI entry point + forge examples
@@ -303,7 +303,7 @@ configs/                  Canonical kernel configs (6.12.122 baseline)
 
 - `build-toolchain.sh`, `build-binutils.sh` — bootstrap the host toolchain.
 - `verify-kernel.sh`, `verify-kernel-7.4.sh` — download, build, and boot
-  unmodified Linux 6.12.122 / 7.4-rc7 with the cproc toolchain.
+  unmodified Linux 6.12.122 / 7.4 with the cproc toolchain.
 - `fetch-verified.sh` — SHA-256-checked release download helper.
 - `build-musl.sh`, `musl-cc`, `verify-musl.sh` — build static musl with
   cproc and compile/run the `tests/musl` userland suite.
@@ -330,7 +330,7 @@ kernel outputs, musl/BusyBox, initramfs, boot logs) and the generated
   kernel/userland verification procedure.
 - [docs/status.md](docs/status.md) — supported scope, verification status,
   and known caveats.
-- [docs/announcement.md](docs/announcement.md) — 0.3.6 release announcement
+- [docs/announcement.md](docs/announcement.md) — 0.3.7 release announcement
   and project narrative.
 - [docs/branding.md](docs/branding.md) — name, tagline, palette,
   typography, mark usage, and upstream/fork lineage.

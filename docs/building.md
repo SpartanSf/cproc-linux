@@ -5,7 +5,7 @@ the self-test suite, a separate Linux kernel tree with the GCC-free path,
 the cproc-built musl and BusyBox userland, the bootable initramfs, and the
 QEMU boot tests.
 
-The host machine in 0.3.6 is expected to be an x86_64 Linux system. Host
+The host machine in 0.3.7 is expected to be an x86_64 Linux system. Host
 tooling writes only into `build/` and the generated `tools/cc-cproc`
 binary; these are ignored by Git.
 
@@ -50,7 +50,7 @@ Optional for QBE's non-native test targets:
 
 - cross compilers and `qemu-aarch64` / `qemu-riscv64` for arm64/rv64 test
   runs. Those targets are not validated for the Cproc-Linux kernel path
-  in 0.3.6.
+  in 0.3.7.
 
 ## Build the host toolchain
 
@@ -95,7 +95,7 @@ each tool (`used`, `fallback`, or `disabled`) and falls back to the portable
 build if the PGO training corpus is missing or a stage fails. PGO produces
 host-specific binaries (`-march=native`), so it is optional and not
 required for reproducing the tests. The PGO corpus is not shipped or
-validated, and the published 0.3.6 figures use the portable non-PGO build.
+validated, and the published 0.3.7 figures use the portable non-PGO build.
 
 The script also checks that `cpp`, `cproc`, `cproc-qbe`, `qbe`, and
 `tools/cc-cproc` report the version in `VERSION`; a stale hard-coded string
@@ -140,7 +140,7 @@ Kbuild/Kconfig version checks work.
 ./tests/self-test.sh
 ```
 
-Expected result on the 0.3.6 baseline: `self-test: 205 passed, 0 failed`.
+Expected result on the 0.3.7 baseline: `self-test: 205 passed, 0 failed`.
 The suite needs the host `gcc` (or `CC=<compiler>`) for linking test
 binaries and for the explicit fallback-path checks; `CPROC`, `CPP`, and
 `DRIVER` can override the tested binaries. See [testing.md](testing.md)
@@ -150,7 +150,7 @@ for details.
 
 No Linux kernel source tree is bundled with Cproc-Linux. The shipped
 configuration was captured against Linux 6.12.122. The automated verifiers
-download and build Linux 7.4-rc7 and/or 6.12.122, or you can supply a
+download and build Linux 7.4 and/or 6.12.122, or you can supply a
 separate tree and follow the manual commands below.
 
 Build the host toolchain and replacement binutils first, then:
@@ -245,7 +245,7 @@ re-downloading.
   compiles `tools/system/exitqemu.c` with `tools/musl-cc`, and writes a
   reproducible `build/system/initramfs.cpio` (sorted paths, uid/gid 0,
   zero mtimes).
-- `tools/verify-system.sh [bzImage]` boots the default kernel (7.4-rc7 if
+- `tools/verify-system.sh [bzImage]` boots the default kernel (7.4 if
   present, else 6.12.122), runs the BusyBox applet checks, and exits 0 when
   the serial log contains `CPROC_SYSTEM: RESULT OK`.
 

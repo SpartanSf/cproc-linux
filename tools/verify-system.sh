@@ -4,7 +4,7 @@
 #
 #   tools/verify-system.sh [kernel.bzImage] [timeout-seconds]
 #
-# Default kernel: the 7.4-rc7 bzImage if present, else the 6.12.122 one.
+# Default kernel: the 7.4 bzImage if present, else the 6.12.122 one.
 # Writes build/system/boot.log and build/system/boot.rc.
 # Exit status: 0 when the serial log contains "CPROC_SYSTEM: RESULT OK".
 set -eu
@@ -16,7 +16,7 @@ TIMEOUT=${2:-60}
 
 if [ -z "$KERNEL" ]; then
 	for k in \
-		"$BUILD/src/linux-7.4-rc7/arch/x86/boot/bzImage" \
+		"$BUILD/src/linux-7.4/arch/x86/boot/bzImage" \
 		"$BUILD/src/linux-6.12.122/arch/x86/boot/bzImage"
 	do
 		if [ -f "$k" ]; then

@@ -11,7 +11,7 @@ the packages below and then call it.
 | `ci/check.sh --fast` | build-toolchain, build-binutils, `tests/self-test.sh`, cproc golden suite, QBE amd64 suite | no |
 | `ci/check.sh --kernel 6.12.122` | fast steps **and** `tools/verify-kernel.sh`, build-only | no by default if absent |
 | `ci/check.sh --kernel 6.12.122 --boot` | the same verifier with its QEMU boot gate | yes |
-| `ci/check.sh --all --no-boot` | both 6.12.122 and 7.4-rc7, build-only | no |
+| `ci/check.sh --all --no-boot` | both 6.12.122 and 7.4, build-only | no |
 | `ci/check.sh --all --boot` | both kernels with QEMU boots | yes |
 
 The kernel steps call the repository verifiers directly, so they use the

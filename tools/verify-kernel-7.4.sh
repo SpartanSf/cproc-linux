@@ -1,5 +1,5 @@
 #!/bin/sh
-# Reproduce the GNU-free Linux 7.4-rc7 kernel build + QEMU smoke boot
+# Reproduce the GNU-free Linux 7.4 kernel build + QEMU smoke boot
 # using the shared Cproc-Linux toolchain (build/bin/cpp, build/bin/cproc,
 # build/bin/cproc-qbe, build/bin/qbe, build/binutils/bin/*) built by
 # tools/build-toolchain.sh and tools/build-binutils.sh.
@@ -22,15 +22,15 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-KVERSION=7.4-rc7
+KVERSION=7.4
 WORK=$ROOT/build/linux74-work
 KDIR=$ROOT/build/src/linux-$KVERSION
 TARBALL=$ROOT/build/src/linux-$KVERSION.tar.gz
-URL=https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/snapshot/linux-$KVERSION.tar.gz
-EXPECTED_SHA256=cd2dcf0b09e287d82d400897db820882f87e7a3b4824d8ea58513e0d41a0f0e4
+URL=https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-$KVERSION.tar.gz
+EXPECTED_SHA256=df84946a4ed73cf1a180ba0e277663cf6876ad670d8edc6d82998c9ac1706cbe
 BUILDLOG=$WORK/build-final.log
-BOOTLOG=$ROOT/build/boot-7.4-rc7.log
-BOOTRC=$ROOT/build/boot-7.4-rc7.rc
+BOOTLOG=$ROOT/build/boot-7.4.log
+BOOTRC=$ROOT/build/boot-7.4.rc
 INITRD=$WORK/initramfs/initramfs.cpio
 SUMMARY=$WORK/verify-kernel-7.4-summary.txt
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 1)}
@@ -74,7 +74,7 @@ done
 
 mkdir -p "$ROOT/build/src" "$WORK/patches"
 
-# --- 1. download + verify the 7.4-rc7 tarball ----------------------------
+# --- 1. download + verify the 7.4 tarball ----------------------------
 if [ ! -f "$TARBALL" ]; then
 	echo "downloading $URL"
 	if command -v curl >/dev/null 2>&1; then

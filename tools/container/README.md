@@ -1,7 +1,7 @@
 # No-compiler container demo
 
 This directory builds a Debian-based image that can compile Linux 6.12.122
-and 7.4-rc7 with Cproc-Linux while containing **no `gcc`, `clang`, `cc1`,
+and 7.4 with Cproc-Linux while containing **no `gcc`, `clang`, `cc1`,
 `collect2`, or other compiler executable**. The kernel builds run the
 repository's normal verifiers with failing `gcc`/`cc`/`g++`/`clang`
 wrappers in `PATH`, so a host-compiler fallback would fail loudly. The
@@ -72,7 +72,7 @@ container and are discarded when it exits.
 container-summary.txt
 initramfs.cpio
 linux-6.12.122/{bzImage,vmlinux,verify-summary.txt,kernel-build.log,compile-results.tsv}
-linux-7.4-rc7/{bzImage,vmlinux,verify-summary.txt,kernel-build.log,compile-results.tsv}
+linux-7.4/{bzImage,vmlinux,verify-summary.txt,kernel-build.log,compile-results.tsv}
 ```
 
 Host boot logs are written to `build/boot-container-6.12.log` and

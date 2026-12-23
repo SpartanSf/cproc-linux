@@ -1,12 +1,12 @@
 # A small C toolchain that builds and boots Linux
 
-*Cproc-Linux 0.3.6 announcement. Numbers are from the committed
+*Cproc-Linux 0.3.7 announcement. Numbers are from the committed
 verification scripts on a 16-core x86_64 host, December 2026. The same
 verifiers are wired into the CI workflows for a fresh checkout, and the
 no-compiler container demo builds both kernels without a compiler in the
 image; see [`DEMO.md`](../DEMO.md).*
 
-Cproc-Linux 0.3.6 boots a complete Linux system from **unmodified kernel
+Cproc-Linux 0.3.7 boots a complete Linux system from **unmodified kernel
 sources** whose kernel, C library, shell, and core utilities were all
 compiled by a small C compiler built on
 [cproc](https://git.sr.ht/~mcf/cproc) and [QBE](https://c9x.me/compile/) —
@@ -15,7 +15,7 @@ with a standalone preprocessor and custom `as`/`ld`/`ar`/`nm`/`objcopy`/
 
 The system is deliberately small:
 
-- **Kernel:** Linux 7.4-rc7 (the current mainline rc) or 6.12.122 LTS.
+- **Kernel:** Linux 7.4 (current mainline release) or 6.12.122 LTS.
 - **Libc:** static musl 1.2.5, 1,280 objects, built by cproc/QBE.
 - **Userland:** static BusyBox 1.37.0, 61 applets, 433,112 bytes.
 - **Boot image:** a 454,144-byte initramfs.
@@ -51,13 +51,13 @@ console is running on a kernel compiled by cproc, linked by a replacement
 
 ## The numbers
 
-Linux 7.4-rc7:
+Linux 7.4:
 
 - 683 `CC` and 18 `HOSTCC` invocations;
 - 715 cproc C compilations and 49 `.S` wrapper inputs (45 Kbuild `AS`);
 - 0 GCC fallbacks, 0 forbidden compiler invocations;
 - 0 kernel source patches;
-- `bzImage` 1,549,312 bytes; `vmlinux` 10,991,656 bytes;
+- `bzImage` 1,549,312 bytes; `vmlinux` 10,991,704 bytes;
 - build time roughly 40–80 seconds on 16 cores (host-load dependent);
 - 1,753 non-fatal `objtool` warnings, 13 modpost warnings, and
   0 compiler warnings.
@@ -75,7 +75,7 @@ logs.
 
 ## No kernel patches
 
-Linux 6.12.122 and 7.4-rc7 build **unpatched** with the 0.3.6 toolchain.
+Linux 6.12.122 and 7.4 build **unpatched** with the 0.3.7 toolchain.
 Everything that once needed a kernel workaround is now handled by the
 compiler:
 
@@ -108,7 +108,7 @@ Static userland links use host GNU `ld`, TLS-using user objects currently
 need host `as`, and SMP, kernel modules, and non-x86_64 targets are not
 validated. The test suites are at 205 self-tests, 213 cproc golden cases,
 93 QBE `.ssa` cases (amd64), and 7 musl userland tests. Both verified
-kernels — 6.12.122 LTS and 7.4-rc7 — build from unmodified tarballs and
+kernels — 6.12.122 LTS and 7.4 — build from unmodified tarballs and
 boot to `CPROC_BOOT: RESULT OK`.
 
 ## Why compiler and kernel people might care
@@ -142,7 +142,7 @@ boot to `CPROC_BOOT: RESULT OK`.
 - Broaden the `tests/musl` suite (more libc surfaces and hosted programs)
   so the userland claim grows with the compiler.
 - Make the toolchain bootstrap smaller and more auditable.
-- Keep the CI green, including the scheduled 7.4-rc7 build/boot job.
+- Keep the CI green, including the scheduled 7.4 build/boot job.
 
 If you want to try it, the repository has one-command verifiers for every
 claim above. If you find a kernel or userland file that cproc cannot

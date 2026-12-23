@@ -124,7 +124,7 @@ Per [../toolchain/qbe/PORT-NOTES.md](../toolchain/qbe/PORT-NOTES.md):
 - **SHA-256:**
   `3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4`
 - **License:** GPL-2.0; see the `LICENSE` file in the BusyBox source tree.
-- **Changes:** none as of 0.3.6; BusyBox builds from unmodified upstream
+- **Changes:** none as of 0.3.7; BusyBox builds from unmodified upstream
   sources after `_Pragma` support was added to cproc/cpp. The BusyBox
   binary is GPL-2.0; its source is the upstream 1.37.0 release.
 

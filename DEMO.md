@@ -1,13 +1,13 @@
 # Demo, CI, and release checklist
 
-Short pointers to the reproducible paths around Cproc-Linux 0.3.6.
+Short pointers to the reproducible paths around Cproc-Linux 0.3.7.
 
 ## No-compiler container demo
 
 [`tools/container/`](tools/container/README.md) builds a Debian image whose
 runtime contains **no `gcc`, `clang`, `cc1`, or `collect2` executable**, then
 runs the repository's kernel verifiers inside it for Linux 6.12.122 and
-7.4-rc7. The kernels are built with failing `gcc`/`cc`/`g++`/`clang`
+7.4. The kernels are built with failing `gcc`/`cc`/`g++`/`clang`
 wrappers first in `PATH`; QEMU boots the results on the host.
 
 ```sh
@@ -46,9 +46,9 @@ tarball, its SHA-256 file, and a short manifest:
 
 ```sh
 tools/make-release.sh
-# dist/cproc-linux-0.3.6.tar.gz
-# dist/cproc-linux-0.3.6.tar.gz.sha256
-# dist/cproc-linux-0.3.6.RELEASE-MANIFEST.txt
+# dist/cproc-linux-0.3.7.tar.gz
+# dist/cproc-linux-0.3.7.tar.gz.sha256
+# dist/cproc-linux-0.3.7.RELEASE-MANIFEST.txt
 ```
 
 It refuses a dirty tree unless `--allow-dirty` is passed, includes `VERSION`,
@@ -65,5 +65,5 @@ manifest explicitly leaves upload to a manual review step.
   musl + BusyBox userland.
 - Static userland links still use host GNU `ld`; TLS-using user objects need
   host `as`. See [docs/status.md](docs/status.md).
-- Both verified kernels build unpatched, but 7.4-rc7 still reports
+- Both verified kernels build unpatched, but 7.4 still reports
   non-fatal `objtool`/modpost warnings; see [docs/testing.md](docs/testing.md).

@@ -77,6 +77,26 @@ project version remains 0.3.5.
   initialized values; 8-byte only in musl mode), the exact initramfs size,
   `45` Kbuild `AS` + `49` wrapper `.S` counts, and refreshed next steps.
 
+## 0.3.7 — 2026-12-23
+
+Linux 7.4 stable support.
+
+### Kernel verification
+
+- The 7.4 verifier now downloads the official Linux 7.4 release tarball
+  from `cdn.kernel.org/pub/linux/kernel/v7.x/` and verifies the published
+  SHA-256 `df84946a4ed73cf1a180ba0e277663cf6876ad670d8edc6d82998c9ac1706cbe`.
+- Linux 7.4 builds from an unmodified tarball and boots: 683 `CC` + 18
+  `HOSTCC`, 715/715 cproc compiles recorded, 0 errors, 0 fallbacks,
+  `bzImage` 1,549,312 bytes, `vmlinux` 10,991,704 bytes,
+  `CPROC_BOOT: RESULT OK`.
+- Warnings: 1,753 objtool + 13 modpost + 0 compiler.
+- Linux 6.12.122 remains verified (681 cproc compiles, boot OK).
+- Updated CI, container demo, build scripts, test paths, configs, and
+  documentation from `7.4-rc7` to Linux 7.4; CI still boots the
+  cproc-built userland.
+- `VERSION` and compiler identity bumped to `0.3.7`.
+
 ## 0.3.6 — 2026-12-17
 
 Final adversarial review and hardening pass. Four independent review agents

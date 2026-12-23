@@ -1,6 +1,6 @@
 # Architecture
 
-Cproc-Linux 0.3.6 is a fork and integration around
+Cproc-Linux 0.3.7 is a fork and integration around
 [cproc](https://git.sr.ht/~mcf/cproc) and [QBE](https://c9x.me/compile/),
 with a standalone preprocessor, x86_64/ELF binutils replacements, and a
 GCC-free path for building an x86_64 Linux kernel (both target C and native
@@ -63,7 +63,7 @@ Because the host configuration is generated at build time, the driver and
 `-dM -E`, and `-print-file-name=` queries without executing host GCC.
 `-dumpmachine` reports `x86_64-linux-gnu`, `-dumpversion` reports `5.1.0`
 for Kbuild's GCC probe, and the wrapper identity is
-`cproc-linux 0.3.6 (x86_64-linux-gnu) [cproc + QBE]`.
+`cproc-linux 0.3.7 (x86_64-linux-gnu) [cproc + QBE]`.
 
 ## Components
 
@@ -216,7 +216,7 @@ with `PATH` prepended by `build/binutils/path/` and `CPROC_AS` set to
 - **No accidental GCC fallback.** `cc-cproc` never invokes GCC unless
   `CPROC_FALLBACK=1` is explicitly set. `tools/build-kernel.sh` sets
   `CPROC_GCC=/bin/false` by default and does not enable fallback, so
-  compiler probes and fallback paths cannot silently call GCC. The 0.3.6
+  compiler probes and fallback paths cannot silently call GCC. The 0.3.7
   verification additionally used failing fake `gcc`/`cc`/`g++`/`clang`
   wrappers on `PATH` and a required `CPROC_RECORD` TSV: every row must be
   `cproc ok`, with zero `cproc error`, `gcc-fallback`, or malformed rows,
@@ -294,7 +294,7 @@ contains three captured x86_64 6.12.122 kernel configurations:
 `tools/verify-kernel.sh` and `tools/verify-kernel-7.4.sh` download the
 unmodified kernel tarballs (SHA-256 pinned; the compatibility patch files
 are empty slots), run `olddefconfig`, build `bzImage`, and boot it. Linux
-6.12.122 and 7.4-rc7 need no kernel source patches with the current
+6.12.122 and 7.4 need no kernel source patches with the current
 toolchain. The 6.12.122 manual path remains available through
 `tools/build-kernel.sh`. `QEMU_CPU=<model>` selects a QEMU CPU model, and
 `CPROC_SIMD_CHECK=1` adds the `tests/asm_kernel_simd.sh` digest check.

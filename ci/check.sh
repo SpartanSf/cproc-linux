@@ -25,7 +25,7 @@ usage() {
 usage: $0 [--fast] [--kernel VERSION]... [--all] [--boot|--no-boot]
 
   --fast             build + self-test + golden + QBE only (default)
-  --kernel VERSION   6.12.122 and/or 7.4-rc7 (repeatable)
+  --kernel VERSION   6.12.122 and/or 7.4 (repeatable)
   --all              both kernels
   --boot             require a QEMU boot test
   --no-boot          build-only kernel verification (CPROC_NO_BOOT=1)
@@ -40,7 +40,7 @@ while [ "$#" -gt 0 ]; do
 		[ "$#" -ge 2 ] || usage
 		KERNELS="$KERNELS $2"
 		shift ;;
-	--all) KERNELS="6.12.122 7.4-rc7" ;;
+	--all) KERNELS="6.12.122 7.4" ;;
 	--boot) BOOT=1 ;;
 	--no-boot) BOOT=0 ;;
 	-h|--help) usage ;;
@@ -56,8 +56,8 @@ fail() {
 
 for v in $KERNELS; do
 	case $v in
-	6.12.122|7.4-rc7) ;;
-	*) fail "unsupported kernel '$v' (choose 6.12.122 or 7.4-rc7)" ;;
+	6.12.122|7.4) ;;
+	*) fail "unsupported kernel '$v' (choose 6.12.122 or 7.4)" ;;
 	esac
 done
 
@@ -182,10 +182,10 @@ for v in $KERNELS; do
 		summary=$ROOT/build/kernel-verify-summary.txt
 		tag=kernel-6.12.122
 		;;
-	7.4-rc7)
+	7.4)
 		verifier=$ROOT/tools/verify-kernel-7.4.sh
 		summary=$ROOT/build/linux74-work/verify-kernel-7.4-summary.txt
-		tag=kernel-7.4-rc7
+		tag=kernel-7.4
 		;;
 	esac
 	if [ "$BOOT" = 1 ]; then
@@ -218,7 +218,7 @@ done
 		for v in $KERNELS; do
 			case $v in
 			6.12.122) s=$ROOT/build/kernel-verify-summary.txt ;;
-			7.4-rc7) s=$ROOT/build/linux74-work/verify-kernel-7.4-summary.txt ;;
+			7.4) s=$ROOT/build/linux74-work/verify-kernel-7.4-summary.txt ;;
 			esac
 			echo "  Linux $v: build OK, boot $([ "$BOOT" = 1 ] && echo verified || echo skipped)"
 			echo "    summary: $s"
